@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trade Globe</title>
+
+<style>
+  /* The globe fills the whole window, so we strip the browser's default
+     margin and stop the page from scrolling. */
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #0B1417;          /* dark by default, per the spec */
+    font-family: "Helvetica Neue", Arial, sans-serif;
+  }
+
+  /* This empty div is where the globe gets drawn. */
+  #globe { width: 100vw; height: 100vh; }
+
+  /* A small label that follows what you're hovering. */
+  #readout {
+    position: fixed;
+    left: 1.5rem;
+    bottom: 1.5rem;
+    color: #E6EDEB;
+    pointer-events: none;         /* never blocks the mouse from the globe */
+    line-height: 1.4;
+  }
+  #readout .name {
+    font-size: 1.4rem;
+    font-weight: 600;
+    letter-spacing: -.01em;
+    min-height: 1.4em;
+  }
+  #readout .hint {
+    font-size: .78rem;
+    color: #8399A0;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+  }
+
+  #loading {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: #8399A0;
+    font-size: .9rem;
+    letter-spacing: .05em;
+    text-transform: uppercase;
+  }
+</style>
+</head>
+<body>
+
+<div id="globe"></div>
+
+<div id="readout">
+  <div class="name" id="country"></div>
+  <div class="hint">Drag to rotate &middot; scroll to zoom</div>
+</div>
+
+<div id="loading">Loading country shapes…</div>
+
+<!-- globe.gl is the library that does the 3D work. Loading it from a CDN
+     (a public file host) means there is nothing to install to get started. -->
+<script src="https://cdn.jsdelivr.net/npm/globe.gl@2"></script>
+
+<script>
+  // ---------------------------------------------------------------
+  // Colours. Kept in one place so changing the look is a single edit.
+  // ---------------------------------------------------------------
+  const OCEAN        = '#0E2A2E';               // the globe's surface
+  const LAND         = 'rgba(30, 62, 66, 0.85)';
+  const LAND_HOVER   = 'rgba(87, 184, 175, 0.55)';
+  const BORDER       = 'rgba(120, 150, 155, 0.45)';
+  const BORDER_HOVER = '#7FE3D8';
+
+  // Natural Earth's 1:110 million country outlines — about 250 shapes,
+  // small enough to load whole. This is the same dataset the plan calls for.
+  const COUNTRIES_URL =
+    'https://unpkg.com/three-globe/example/country-polygons/ne_110m_admin_0_countries.geojson';
+
+  // Tracks which country the mouse is currently over. null when none.
+  let hovered = null;
+
+  fetch(COUNTRIES_URL)
+    .then(res => res.json())
+    .then(data => {
+      document.getElementById('loading').remove();
+
+      // Antarctica is a huge shape that distorts the view and has no trade
+      // data anyway, so we drop it.
+      const countries = data.features.filter(f => f.properties.ISO_A2 !== 'AQ');
+
+      const globe = Globe()
+        (document.getElementById('globe'))
+        .backgroundColor('#0B1417')
+        .showGlobe(true)
+        .showAtmosphere(true)
+        .atmosphereColor('#57B8AF')
+        .atmosphereAltitude(0.16)
+
+        // Each country becomes a flat shape sitting on the sphere.
+        .polygonsData(countries)
+        .polygonAltitude(d => (d === hovered ? 0.012 : 0.006))
+        .polygonCapColor(d => (d === hovered ? LAND_HOVER : LAND))
+        .polygonSideColor(() => 'rgba(0, 0, 0, 0)')
+        .polygonStrokeColor(d => (d === hovered ? BORDER_HOVER : BORDER))
+        .polygonsTransitionDuration(180)
+
+        // Fires whenever the mouse moves onto or off a country.
+        .onPolygonHover(feature => {
+          hovered = feature;
+
+          // Re-declaring these tells globe.gl to redraw with the new
+          // hover state. Without this the colours never change.
+          globe
+            .polygonAltitude(d => (d === hovered ? 0.012 : 0.006))
+            .polygonCapColor(d => (d === hovered ? LAND_HOVER : LAND))
+            .polygonStrokeColor(d => (d === hovered ? BORDER_HOVER : BORDER));
+
+          document.getElementById('country').textContent =
+            feature ? feature.properties.ADMIN : '';
+        })
+
+        // For now, clicking just prints to the browser console.
+        // Later this is what opens the trade panel.
+        .onPolygonClick(feature => {
+          if (!feature) return;
+          console.log('clicked:', feature.properties.ADMIN,
+                      '| ISO3:', feature.properties.ISO_A3);
+        });
+
+      // Recolour the sphere itself. We reach for the material globe.gl
+      // already made rather than building a new one, so this file never
+      // needs to load three.js separately.
+      globe.globeMaterial().color.set(OCEAN);
+
+      // Slow drift, so the globe feels alive before anyone touches it.
+      globe.controls().autoRotate = true;
+      globe.controls().autoRotateSpeed = 0.35;
+
+      // Stop drifting once the user takes hold of it.
+      globe.controls().addEventListener('start', () => {
+        globe.controls().autoRotate = false;
+      });
+
+      // Keep the canvas matched to the window when it's resized.
+      window.addEventListener('resize', () => {
+        globe.width(window.innerWidth).height(window.innerHeight);
+      });
+    })
+    .catch(err => {
+      document.getElementById('loading').textContent =
+        'Could not load country shapes — check your connection.';
+      console.error(err);
+    });
+</script>
+
+</body>
+</html>
