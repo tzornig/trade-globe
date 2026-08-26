@@ -5,7 +5,53 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Trade Globe</title>
 
+<script>
+  // Decide light/dark before anything paints, so there's no flash of the
+  // wrong theme. A saved choice wins, then the OS preference, then dark.
+  (function () {
+    let saved = null;
+    try { saved = localStorage.getItem('trade-globe-theme'); } catch (e) {}
+
+    let theme;
+    if (saved === 'light' || saved === 'dark') {
+      theme = saved;
+    } else if (window.matchMedia) {
+      theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    } else {
+      theme = 'dark';
+    }
+
+    document.documentElement.setAttribute('data-theme', theme);
+  })();
+</script>
+
 <style>
+  /* Colour tokens for both themes. JS reads these at runtime (via
+     getComputedStyle) so the globe's colours stay in sync with whichever
+     one is active. */
+  :root[data-theme="dark"] {
+    --bg: #0B1417;
+    --ocean: #0E2A2E;
+    --land: rgba(30, 62, 66, 0.85);
+    --land-hover: rgba(87, 184, 175, 0.55);
+    --border: rgba(120, 150, 155, 0.45);
+    --border-hover: #7FE3D8;
+    --text: #E6EDEB;
+    --hint: #8399A0;
+    --atmosphere: #57B8AF;
+  }
+  :root[data-theme="light"] {
+    --bg: #F4EEE1;
+    --ocean: #E8E2D5;
+    --land: rgba(250, 247, 238, 0.95);
+    --land-hover: rgba(20, 112, 106, 0.78);
+    --border: rgba(118, 104, 82, 0.4);
+    --border-hover: #0B5D57;
+    --text: #241F16;
+    --hint: #6B6252;
+    --atmosphere: #8FB8B4;
+  }
+
   /* The globe fills the whole window, so we strip the browser's default
      margin and stop the page from scrolling. */
   html, body {
@@ -13,7 +59,7 @@
     padding: 0;
     height: 100%;
     overflow: hidden;
-    background: #0B1417;          /* dark by default, per the spec */
+    background: var(--bg);
     font-family: "Helvetica Neue", Arial, sans-serif;
   }
 
@@ -25,19 +71,35 @@
     position: fixed;
     left: 1.5rem;
     bottom: 1.5rem;
-    color: #E6EDEB;
+    color: var(--text);
     pointer-events: none;         /* never blocks the mouse from the globe */
     line-height: 1.4;
   }
   #readout .name {
-    font-size: 1.4rem;
-    font-weight: 600;
-    letter-spacing: -.01em;
-    min-height: 1.4em;
+    font-size: clamp(2rem, 5vw, 4rem);
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    line-height: 1;
+    white-space: nowrap;          /* one line always, so it never shifts the label vertically */
+    min-height: 1em;              /* reserved height so layout doesn't jump */
+    /* line-height: 1 packs the box tight to the font's em-square, so a
+       descender (the "g" in Argentina, "y" in Uruguay...) has nowhere to
+       go but into whatever sits directly below — give it some air. */
+    margin-bottom: .15em;
+    opacity: 0;                   /* hidden until a country is hovered */
+    transition: opacity 140ms;
+  }
+  /* Sized down from the name's huge font — a flag rendered at full size
+     would dwarf the text next to it. */
+  #readout .flag {
+    display: inline-block;
+    font-size: .62em;
+    vertical-align: .05em;
+    margin-right: .2em;
   }
   #readout .hint {
     font-size: .78rem;
-    color: #8399A0;
+    color: var(--hint);
     letter-spacing: .04em;
     text-transform: uppercase;
   }
@@ -47,10 +109,118 @@
     inset: 0;
     display: grid;
     place-items: center;
-    color: #8399A0;
+    color: var(--hint);
     font-size: .9rem;
     letter-spacing: .05em;
     text-transform: uppercase;
+  }
+
+  /* Light/dark switch, top right. */
+  #theme-toggle {
+    position: fixed;
+    top: 1.5rem;
+    right: 1.5rem;
+    width: 2.75rem;
+    height: 2.75rem;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--hint);
+    font-size: 1.25rem;
+    line-height: 1;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #theme-toggle:focus-visible {
+    outline: 2px solid var(--border-hover);
+    outline-offset: 2px;
+  }
+
+  /* Country search, top left — mirrors the theme toggle on the right. */
+  #search {
+    position: fixed;
+    top: 1.5rem;
+    left: 1.5rem;
+    width: 16rem;
+    max-width: calc(100vw - 3rem);
+  }
+  #country-search {
+    box-sizing: border-box;
+    width: 100%;
+    padding: .65rem 1rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: .9rem;
+  }
+  #country-search::placeholder { color: var(--hint); }
+  #country-search:disabled { opacity: .5; }
+  #country-search:focus-visible {
+    outline: 2px solid var(--border-hover);
+    outline-offset: 2px;
+  }
+
+  /* The rounded shell owns the visible border/background and clips its
+     scrollable child, so the browser's own scrollbar can never poke a
+     square corner through the pill-shaped box below it. Empty and hidden
+     until there's a query. */
+  #search-results-wrap {
+    margin-top: .6rem;
+    border-radius: 1.1rem;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    overflow: hidden;
+  }
+  #search-results {
+    list-style: none;
+    margin: 0;
+    padding: .6rem;
+    max-height: 15rem;
+    overflow-y: auto;
+    /* Soft fade at the edges instead of a hard cut, so a partly-visible
+       row at the top/bottom reads as "more to scroll" rather than cropped. */
+    -webkit-mask-image: linear-gradient(to bottom, transparent, black .6rem, black calc(100% - .6rem), transparent);
+            mask-image: linear-gradient(to bottom, transparent, black .6rem, black calc(100% - .6rem), transparent);
+    /* Firefox's own thin scrollbar, coloured to match the theme. */
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+  /* Chromium/WebKit: a plain pill thumb, no track rectangle. The thumb's
+     background-coloured border insets it from the edge instead of running
+     flush to it. */
+  #search-results::-webkit-scrollbar { width: 10px; }
+  #search-results::-webkit-scrollbar-track { background: transparent; }
+  #search-results::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 999px;
+    border: 3px solid var(--bg);
+  }
+  #search-results li {
+    display: flex;
+    align-items: center;
+    gap: .6rem;
+    padding: .7rem 1rem;
+    margin-bottom: .15rem;
+    border-radius: .7rem;
+    font-size: .9rem;
+    color: var(--text);
+    cursor: pointer;
+  }
+  #search-results li:last-child { margin-bottom: 0; }
+  #search-results li.active {
+    background: var(--land-hover);
+  }
+  /* Fixed-width column so names line up even where the flag is missing
+     (a few contested territories have no assigned country code). */
+  #search-results .flag {
+    flex: none;
+    width: 1.3em;
+    font-size: 1.05em;
+    text-align: center;
   }
 </style>
 </head>
@@ -58,8 +228,32 @@
 
 <div id="globe"></div>
 
+<div id="search">
+  <!-- Free typing only filters the list below — onchange never fires from
+       text alone. A country is only "picked" via selectCountry(), wired to
+       the dropdown's mouse and keyboard handlers further down. -->
+  <input
+    id="country-search"
+    type="text"
+    placeholder="Search countries…"
+    autocomplete="off"
+    disabled
+    role="combobox"
+    aria-expanded="false"
+    aria-controls="search-results"
+    aria-autocomplete="list"
+    aria-label="Search countries">
+  <div id="search-results-wrap" hidden>
+    <ul id="search-results" role="listbox"></ul>
+  </div>
+</div>
+
+<button id="theme-toggle" type="button"></button>
+
 <div id="readout">
-  <div class="name" id="country"></div>
+  <div class="name" id="country">
+    <span class="flag" id="country-flag" aria-hidden="true"></span><span id="country-name"></span>
+  </div>
   <div class="hint">Drag to rotate &middot; scroll to zoom</div>
 </div>
 
@@ -71,60 +265,445 @@
 
 <script>
   // ---------------------------------------------------------------
-  // Colours. Kept in one place so changing the look is a single edit.
+  // Theme. Colours themselves live in the CSS custom properties above;
+  // this just reads them so the JS (globe.gl / three.js) can use them too.
   // ---------------------------------------------------------------
-  const OCEAN        = '#0E2A2E';               // the globe's surface
-  const LAND         = 'rgba(30, 62, 66, 0.85)';
-  const LAND_HOVER   = 'rgba(87, 184, 175, 0.55)';
-  const BORDER       = 'rgba(120, 150, 155, 0.45)';
-  const BORDER_HOVER = '#7FE3D8';
+  const readColors = () => {
+    const css = getComputedStyle(document.documentElement);
+    const val = name => css.getPropertyValue(name).trim();
+    return {
+      bg: val('--bg'),
+      ocean: val('--ocean'),
+      land: val('--land'),
+      landHover: val('--land-hover'),
+      border: val('--border'),
+      borderHover: val('--border-hover'),
+      atmosphere: val('--atmosphere'),
+    };
+  };
 
-  // Natural Earth's 1:110 million country outlines — about 250 shapes,
-  // small enough to load whole. This is the same dataset the plan calls for.
+  let colors = readColors();
+
+  const toggleBtn = document.getElementById('theme-toggle');
+
+  // Sun in dark mode, moon in light mode — plain characters, no icon set.
+  function updateToggleButton(theme) {
+    toggleBtn.textContent = theme === 'dark' ? '☀' : '☾';
+    toggleBtn.setAttribute('aria-label',
+      theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme');
+  }
+  updateToggleButton(document.documentElement.getAttribute('data-theme'));
+
+  function setTheme(theme) {
+    document.documentElement.setAttribute('data-theme', theme);
+    try { localStorage.setItem('trade-globe-theme', theme); } catch (e) {}
+    updateToggleButton(theme);
+
+    // The globe may not exist yet (still loading country shapes) — the CSS
+    // vars still take effect on their own in that case, nothing more to do.
+    if (globe) applyGlobeColors();
+  }
+
+  toggleBtn.addEventListener('click', () => {
+    const current = document.documentElement.getAttribute('data-theme');
+    setTheme(current === 'dark' ? 'light' : 'dark');
+  });
+
+  // Natural Earth's 1:110 million country outlines — heavily simplified,
+  // so the globe stays light to render and spins smoothly. The trade-off
+  // is that anything too small to survive that simplification vanishes
+  // outright: Singapore, Vatican, San Marino, Monaco and friends.
   const COUNTRIES_URL =
     'https://unpkg.com/three-globe/example/country-polygons/ne_110m_admin_0_countries.geojson';
+
+  // The finer 1:50 million set, fetched only to backfill those missing
+  // micro-states — never used wholesale. Swapping the whole globe to this
+  // resolution was tried and made rotation/zoom noticeably laggy (its
+  // coastlines alone carry ~9x the points of the 110m set); pulling in
+  // just the ~30 small shapes 110m drops keeps the extra detail to almost
+  // nothing while still getting every country onto the map.
+  const EXTRA_COUNTRIES_URL =
+    'https://cdn.jsdelivr.net/gh/nvkelso/natural-earth-vector@master/geojson/ne_50m_admin_0_countries.geojson';
+
+  // Which features count as a "country" for our purposes. Natural Earth's
+  // admin-0 layer also includes dependencies and overseas territories
+  // (Bermuda, Greenland, Hong Kong...) filed under another country's
+  // sovereignty — SOVEREIGNT === ADMIN is true only for the entry that
+  // *is* the sovereign state itself, which drops those without a curated
+  // exclusion list. That test alone would also drop Palestine, since NE
+  // files its sovereignty under Israel pending the status of its borders —
+  // so it's allowed back in explicitly. This intentionally leans inclusive
+  // for contested cases (Kosovo, Taiwan, Somaliland, Northern Cyprus,
+  // Western Sahara all pass); a methodology page will spell out the
+  // reasoning later.
+  function isIncludedCountry(feature) {
+    const p = feature.properties;
+    if (p.ISO_A2 === 'AQ') return false; // Antarctica: huge, no trade data
+    return p.SOVEREIGNT === p.ADMIN || p.ADMIN === 'Palestine';
+  }
 
   // Tracks which country the mouse is currently over. null when none.
   let hovered = null;
 
-  fetch(COUNTRIES_URL)
-    .then(res => res.json())
-    .then(data => {
+  // Tracks which country was chosen from the search box. Unlike `hovered`
+  // this persists — it stays highlighted until a different one is picked.
+  let selected = null;
+
+  // Set once the globe is built, so setTheme() above can tell whether
+  // there's anything to recolour yet.
+  let globe = null;
+
+  // All loaded country features, kept around so the search box has
+  // something to filter. Populated once the fetch below resolves.
+  let countries = [];
+
+  const nameEl = document.getElementById('country');
+  const flagEl = document.getElementById('country-flag');
+  const nameTextEl = document.getElementById('country-name');
+
+  // The 110m dataset (our main source, see COUNTRIES_URL below) has no
+  // ISO_A2_EH field, and a couple of its sovereign entries carry no usable
+  // code in ISO_A2 either — France and Norway are filed as "-99" because
+  // Natural Earth reserves their plain code for a multi-territory grouping.
+  // Small, explicit patch rather than pulling in another field to chase.
+  const FLAG_CODE_OVERRIDES = { France: 'FR', Norway: 'NO' };
+
+  // Builds a flag emoji from a 2-letter country code by combining the two
+  // "regional indicator" Unicode characters — no image assets needed.
+  // ISO_A2_EH (only present on the 50m-sourced features) is Natural
+  // Earth's "always has something usable" code field, filling in codes for
+  // places without an official ISO one (Taiwan, Kosovo's
+  // unofficial-but-widely-supported "XK"); ISO_A2 covers everything else.
+  // Territories with no code anywhere (Somaliland, Northern Cyprus) get no
+  // flag — better than a wrong one.
+  function flagEmoji(feature) {
+    const p = feature.properties;
+    const code = p.ISO_A2_EH || p.ISO_A2 || FLAG_CODE_OVERRIDES[p.ADMIN];
+    if (!code || code === '-99' || code.length !== 2) return '';
+    const points = [...code.toUpperCase()].map(c => 127397 + c.charCodeAt(0));
+    return String.fromCodePoint(...points);
+  }
+
+  // Real pointer movement, tracked independently of globe.gl's own hover
+  // detection. globe.gl re-raycasts against the last known cursor position
+  // on every frame, so flying the camera to a searched country — cursor
+  // never actually touched — makes it look like the cursor swept across
+  // whatever countries passed underneath as the globe turned. Comparing
+  // against this lets us tell a genuine hover from that phantom one.
+  let lastPointer = null;
+  window.addEventListener('pointermove', e => {
+    lastPointer = { x: e.clientX, y: e.clientY };
+  });
+
+  // Snapshot of the cursor position taken whenever the camera starts
+  // flying under program control. Hover changes are ignored until the
+  // cursor is known to have moved away from this point.
+  let pointerAtFlight = null;
+
+  // What's currently "lit up" — the mouse wins whenever it's over a
+  // country; otherwise it falls back to the search selection. Hovering a
+  // different country than the selected one un-highlights the selected one
+  // in favour of whatever's under the cursor; moving off it again brings
+  // the selection's highlight back.
+  function activeFeature() {
+    return hovered || selected;
+  }
+
+  // The label follows the same priority.
+  function updateLabel() {
+    const feature = activeFeature();
+    // Keep the previous label in place while it fades out, instead of
+    // blanking it instantly — only the opacity animates.
+    if (feature) {
+      flagEl.textContent = flagEmoji(feature);
+      nameTextEl.textContent = feature.properties.ADMIN;
+    }
+    nameEl.style.opacity = feature ? '1' : '0';
+  }
+
+  // Re-applies the hover/selection-dependent polygon styling. Called on
+  // hover changes, search selection, and theme changes, since globe.gl
+  // only recomputes colours when the accessor is re-declared.
+  function applyPolygonStyle() {
+    const active = activeFeature();
+    globe
+      .polygonAltitude(d => (d === active ? 0.012 : 0.006))
+      .polygonCapColor(d => (d === active ? colors.landHover : colors.land))
+      .polygonStrokeColor(d => (d === active ? colors.borderHover : colors.border));
+  }
+
+  // Re-reads the CSS custom properties and pushes them into the globe.
+  // Called once at startup and again every time the theme toggle is used.
+  function applyGlobeColors() {
+    colors = readColors();
+    globe
+      .backgroundColor(colors.bg)
+      .atmosphereColor(colors.atmosphere);
+    globe.globeMaterial().color.set(colors.ocean);
+    applyPolygonStyle();
+  }
+
+  // ---------------------------------------------------------------
+  // Country search.
+  // ---------------------------------------------------------------
+  const searchInput = document.getElementById('country-search');
+  const resultsWrap = document.getElementById('search-results-wrap');
+  const resultsList = document.getElementById('search-results');
+
+  let currentMatches = [];  // features currently listed in the dropdown
+  let activeIndex = -1;     // which one is keyboard-highlighted, -1 = none
+
+  function closeDropdown() {
+    resultsWrap.hidden = true;
+    resultsList.innerHTML = '';
+    currentMatches = [];
+    activeIndex = -1;
+    searchInput.setAttribute('aria-expanded', 'false');
+    searchInput.removeAttribute('aria-activedescendant');
+  }
+
+  function renderMatches(matches) {
+    currentMatches = matches;
+    activeIndex = -1;
+    resultsList.innerHTML = '';
+
+    matches.forEach((feature, i) => {
+      const li = document.createElement('li');
+      li.id = 'search-option-' + i;
+      li.setAttribute('role', 'option');
+
+      const flagSpan = document.createElement('span');
+      flagSpan.className = 'flag';
+      flagSpan.setAttribute('aria-hidden', 'true');
+      flagSpan.textContent = flagEmoji(feature);
+
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = feature.properties.ADMIN;
+
+      li.append(flagSpan, nameSpan);
+
+      // mousedown (not click) fires before the input's blur handler, so
+      // the selection registers before blur would otherwise clear the box.
+      li.addEventListener('mousedown', e => {
+        e.preventDefault();
+        selectCountry(feature);
+      });
+
+      resultsList.appendChild(li);
+    });
+
+    resultsWrap.hidden = matches.length === 0;
+    searchInput.setAttribute('aria-expanded', String(matches.length > 0));
+  }
+
+  function setActiveIndex(i) {
+    const items = resultsList.children;
+    if (activeIndex >= 0 && items[activeIndex]) items[activeIndex].classList.remove('active');
+    activeIndex = i;
+    if (activeIndex >= 0 && items[activeIndex]) {
+      items[activeIndex].classList.add('active');
+      items[activeIndex].scrollIntoView({ block: 'nearest' });
+      searchInput.setAttribute('aria-activedescendant', items[activeIndex].id);
+    } else {
+      searchInput.removeAttribute('aria-activedescendant');
+    }
+  }
+
+  // Nothing suggested until the first letter. Matches are a case-insensitive
+  // substring search (so "congo" still finds "Democratic Republic of the
+  // Congo"), but names that *start* with the query sort before names that
+  // merely contain it — typing "b" should surface Belgium ahead of Albania —
+  // and each group is alphabetical within itself.
+  searchInput.addEventListener('input', () => {
+    const query = searchInput.value.trim().toLowerCase();
+    if (!query) {
+      closeDropdown();
+      // Clearing the box by hand (backspace/select-all-delete) deselects
+      // too, rather than leaving the last pick highlighted with nothing
+      // in the box to show for it.
+      if (selected) {
+        selected = null;
+        applyPolygonStyle();
+        updateLabel();
+      }
+      return;
+    }
+    const matches = countries
+      .filter(f => f.properties.ADMIN.toLowerCase().includes(query))
+      .sort((a, b) => {
+        const aName = a.properties.ADMIN.toLowerCase();
+        const bName = b.properties.ADMIN.toLowerCase();
+        const aStarts = aName.startsWith(query);
+        const bStarts = bName.startsWith(query);
+        if (aStarts !== bStarts) return aStarts ? -1 : 1;
+        return aName.localeCompare(bName);
+      });
+    renderMatches(matches);
+  });
+
+  searchInput.addEventListener('keydown', e => {
+    if (resultsWrap.hidden || currentMatches.length === 0) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setActiveIndex((activeIndex + 1) % currentMatches.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActiveIndex((activeIndex - 1 + currentMatches.length) % currentMatches.length);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (activeIndex >= 0) selectCountry(currentMatches[activeIndex]);
+    } else if (e.key === 'Escape') {
+      closeDropdown();
+    }
+  });
+
+  // A country can only come from the dropdown, never typed text alone —
+  // losing focus without picking one snaps the box back to the last
+  // selection (or empty), rather than leaving an unresolved query behind.
+  searchInput.addEventListener('blur', () => {
+    closeDropdown();
+    searchInput.value = selected ? selected.properties.ADMIN : '';
+  });
+
+  // Pulls every [lng, lat] point out of a country's geometry, Polygon or
+  // MultiPolygon alike.
+  function collectCoords(geometry) {
+    const points = [];
+    const rings = geometry.type === 'Polygon' ? [geometry.coordinates]
+                                               : geometry.coordinates;
+    rings.forEach(polygon => polygon.forEach(ring => ring.forEach(pt => points.push(pt))));
+    return points;
+  }
+
+  // Centre point and angular extent (in degrees) of a country's geometry,
+  // used to frame the camera on it. Handles shapes that cross the
+  // antimeridian (Russia, Fiji, ...) by re-measuring in shifted longitude.
+  function boundingBox(feature) {
+    const points = collectCoords(feature.geometry);
+    let minLng = Infinity, maxLng = -Infinity, minLat = Infinity, maxLat = -Infinity;
+    points.forEach(([lng, lat]) => {
+      minLng = Math.min(minLng, lng); maxLng = Math.max(maxLng, lng);
+      minLat = Math.min(minLat, lat); maxLat = Math.max(maxLat, lat);
+    });
+
+    let lngSpan = maxLng - minLng;
+    let centerLng = (minLng + maxLng) / 2;
+    if (lngSpan > 180) {
+      let minShift = Infinity, maxShift = -Infinity;
+      points.forEach(([lng]) => {
+        const shifted = lng < 0 ? lng + 360 : lng;
+        minShift = Math.min(minShift, shifted);
+        maxShift = Math.max(maxShift, shifted);
+      });
+      lngSpan = maxShift - minShift;
+      centerLng = (minShift + maxShift) / 2;
+      if (centerLng > 180) centerLng -= 360;
+    }
+
+    const centerLat = (minLat + maxLat) / 2;
+    return { centerLat, centerLng, latSpan: maxLat - minLat, lngSpan };
+  }
+
+  // Bigger countries get a farther camera, smaller ones a closer one, so
+  // they all end up roughly similar-looking on screen — with a floor so a
+  // tiny country (Vatican, Monaco) still zooms in enough to show its
+  // borders, and a ceiling so a huge one (Russia) doesn't zoom out to
+  // full-globe.
+  function altitudeForExtent(extentDeg) {
+    return Math.min(1.8, Math.max(0.25, 0.15 + extentDeg * 0.025));
+  }
+
+  function flyToCountry(feature) {
+    const { centerLat, centerLng, latSpan, lngSpan } = boundingBox(feature);
+    // Longitude degrees cover less true distance near the poles, so weight
+    // them by latitude before comparing to the (unweighted) latitude span.
+    const lngSpanTrue = lngSpan * Math.cos(centerLat * Math.PI / 180);
+    const altitude = altitudeForExtent(Math.max(latSpan, lngSpanTrue));
+
+    // Remember where the cursor was as the camera starts moving, so the
+    // phantom-hover guard in onPolygonHover can tell a real hover apart
+    // from the globe just turning underneath a stationary cursor.
+    pointerAtFlight = lastPointer ? { ...lastPointer } : null;
+
+    globe.controls().autoRotate = false;
+    globe.pointOfView({ lat: centerLat, lng: centerLng, altitude }, 1200);
+  }
+
+  function selectCountry(feature) {
+    // A stale hover would otherwise outrank the new selection in
+    // activeFeature() until the mouse next moves.
+    hovered = null;
+
+    selected = feature;
+    applyPolygonStyle();
+    updateLabel();
+    flyToCountry(feature);
+
+    searchInput.value = feature.properties.ADMIN;
+    closeDropdown();
+    searchInput.blur();
+  }
+
+  // A feature's identity for de-duplication across the two datasets.
+  // ISO_A3 is '-99' for a handful of entries (Kosovo, Somaliland...), so
+  // ADM0_A3 — Natural Earth's own internal admin-0 code, always present —
+  // is the fallback.
+  const featureCode = f => f.properties.ISO_A3 !== '-99'
+    ? f.properties.ISO_A3
+    : f.properties.ADM0_A3;
+
+  Promise.all([
+    fetch(COUNTRIES_URL).then(res => res.json()),
+    fetch(EXTRA_COUNTRIES_URL).then(res => res.json()),
+  ])
+    .then(([base, extra]) => {
       document.getElementById('loading').remove();
 
-      // Antarctica is a huge shape that distorts the view and has no trade
-      // data anyway, so we drop it.
-      const countries = data.features.filter(f => f.properties.ISO_A2 !== 'AQ');
+      const baseCountries = base.features.filter(isIncludedCountry);
 
-      const globe = Globe()
+      // Only the countries 110m doesn't have at all — everything already
+      // in the simplified base stays simplified.
+      const baseCodes = new Set(baseCountries.map(featureCode));
+      const smallCountries = extra.features
+        .filter(isIncludedCountry)
+        .filter(f => !baseCodes.has(featureCode(f)));
+
+      countries = baseCountries.concat(smallCountries);
+
+      globe = Globe({
+        // A plain WebGL depth buffer loses precision fast at globe scale,
+        // which makes country borders (drawn just above the polygon
+        // surface) flicker/shimmer against that surface as the camera
+        // moves — worse the farther out you are. The logarithmic buffer
+        // fixes that; antialias smooths the border lines themselves.
+        rendererConfig: { antialias: true, logarithmicDepthBuffer: true },
+      })
         (document.getElementById('globe'))
-        .backgroundColor('#0B1417')
         .showGlobe(true)
         .showAtmosphere(true)
-        .atmosphereColor('#57B8AF')
         .atmosphereAltitude(0.16)
 
         // Each country becomes a flat shape sitting on the sphere.
         .polygonsData(countries)
-        .polygonAltitude(d => (d === hovered ? 0.012 : 0.006))
-        .polygonCapColor(d => (d === hovered ? LAND_HOVER : LAND))
         .polygonSideColor(() => 'rgba(0, 0, 0, 0)')
-        .polygonStrokeColor(d => (d === hovered ? BORDER_HOVER : BORDER))
         .polygonsTransitionDuration(180)
 
         // Fires whenever the mouse moves onto or off a country.
         .onPolygonHover(feature => {
+          // Ignore anything that isn't a genuine hover — see
+          // pointerAtFlight above.
+          if (pointerAtFlight && lastPointer &&
+              pointerAtFlight.x === lastPointer.x && pointerAtFlight.y === lastPointer.y) {
+            return;
+          }
+          pointerAtFlight = null;
+
           hovered = feature;
 
           // Re-declaring these tells globe.gl to redraw with the new
           // hover state. Without this the colours never change.
-          globe
-            .polygonAltitude(d => (d === hovered ? 0.012 : 0.006))
-            .polygonCapColor(d => (d === hovered ? LAND_HOVER : LAND))
-            .polygonStrokeColor(d => (d === hovered ? BORDER_HOVER : BORDER));
-
-          document.getElementById('country').textContent =
-            feature ? feature.properties.ADMIN : '';
+          applyPolygonStyle();
+          updateLabel();
         })
 
         // For now, clicking just prints to the browser console.
@@ -135,10 +714,13 @@
                       '| ISO3:', feature.properties.ISO_A3);
         });
 
-      // Recolour the sphere itself. We reach for the material globe.gl
-      // already made rather than building a new one, so this file never
-      // needs to load three.js separately.
-      globe.globeMaterial().color.set(OCEAN);
+      // Colours (background, atmosphere, ocean material, land/border) all
+      // come from the current theme's CSS custom properties.
+      applyGlobeColors();
+
+      // Sit a little closer than the library default so the globe reads
+      // bigger against the larger country label. 0ms = no fly-in animation.
+      globe.pointOfView({ altitude: 2.0 }, 0);
 
       // Slow drift, so the globe feels alive before anyone touches it.
       globe.controls().autoRotate = true;
@@ -153,6 +735,9 @@
       window.addEventListener('resize', () => {
         globe.width(window.innerWidth).height(window.innerHeight);
       });
+
+      // Only usable once there's something to search through.
+      searchInput.disabled = false;
     })
     .catch(err => {
       document.getElementById('loading').textContent =
