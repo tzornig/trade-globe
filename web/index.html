@@ -376,10 +376,18 @@
   // unofficial-but-widely-supported "XK"); ISO_A2 covers everything else.
   // Territories with no code anywhere (Somaliland, Northern Cyprus) get no
   // flag — better than a wrong one.
+  // '-99' is Natural Earth's placeholder for "no code here" — a truthy
+  // string, so a plain `||` chain stops at the first field that merely
+  // *exists* rather than the first one that's actually usable. This is
+  // what let '-99' win over FLAG_CODE_OVERRIDES for France and Norway.
+  function usableCode(code) {
+    return code && code !== '-99' && code.length === 2 ? code : null;
+  }
+
   function flagEmoji(feature) {
     const p = feature.properties;
-    const code = p.ISO_A2_EH || p.ISO_A2 || FLAG_CODE_OVERRIDES[p.ADMIN];
-    if (!code || code === '-99' || code.length !== 2) return '';
+    const code = usableCode(p.ISO_A2_EH) || usableCode(p.ISO_A2) || FLAG_CODE_OVERRIDES[p.ADMIN];
+    if (!code) return '';
     const points = [...code.toUpperCase()].map(c => 127397 + c.charCodeAt(0));
     return String.fromCodePoint(...points);
   }
