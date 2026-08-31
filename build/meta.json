@@ -1,0 +1,20 @@
+{
+  "generated_at": "2026-08-31T22:49:04.688Z",
+  "years": [
+    2022,
+    2023,
+    2024
+  ],
+  "provisional_year": 2024,
+  "country_count": 226,
+  "excluded_entities": [
+    {
+      "code": "697",
+      "name": "Europe EFTA, nes"
+    },
+    {
+      "code": "711",
+      "name": "Southern African Customs Union (...1999)"
+    }
+  ]
+}

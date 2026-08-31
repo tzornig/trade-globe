@@ -109,6 +109,22 @@ async function forEachLine(filePath, onLine) {
 // affected rows.
 const fixMojibake = s => Buffer.from(s, 'latin1').toString('utf8');
 
+// BACI code 490 ("Other Asia, nes") is, in practice, Taiwan: Taiwan isn't
+// a UN member so it can't report to Comtrade directly, and UN Comtrade's
+// long-standing convention is to reconstruct its trade from partner
+// countries' mirror reporting under this code. Verified against this
+// data — 490's top destinations (China, USA, Hong Kong, Singapore, South
+// Korea) and hundred-billion-dollar scale are exactly Taiwan's real trade
+// profile — so it's relabeled as Taiwan rather than excluded as an
+// aggregate/unallocated entity like the other nes/customs-union codes
+// (697, 711). Figures are mirror-derived, not Taiwan's own official
+// statistics, and may differ somewhat from them — callers should surface
+// that caveat (see TAIWAN_DATA_NOTE) rather than presenting it as an
+// ordinary reporting country.
+const TAIWAN_CODE = '490';
+const TAIWAN_DATA_NOTE =
+  "Taiwan does not report trade directly to UN Comtrade (it isn't a UN member); BACI records its trade under \"Other Asia, nes,\" reconstructed from partner countries' mirror reporting. Figures may differ from Taiwan's own official statistics.";
+
 // Cuts a label to at most `max` chars without severing a word mid-letter
 // (the no-colon fallback in loadHs4Labels() can otherwise land on a long
 // description like "...similar residues" and chop it to "...similar resid").
@@ -125,13 +141,16 @@ async function loadCountryMap() {
   await forEachLine(path.join(RAW_DIR, 'country_codes_V202601.csv'), line => {
     const [code, rawName, iso2, iso3] = parseCsvLine(line);
     const name = fixMojibake(rawName);
-    // A handful of BACI codes are aggregate/unallocated entities ("Other
-    // Asia, nes", "Europe EFTA, nes", "Southern African Customs Union
-    // (...1999)") rather than real countries — their ISO3 stand-in
-    // contains a digit (S19, R20, ZA1) instead of being a proper alpha-3
-    // code. They still carry real trade value (folded into totals, not
-    // partner breakdowns — see the header note), just never become a
-    // clickable globe country.
+    if (code === TAIWAN_CODE) {
+      map.set(code, { name: 'Taiwan', iso2: 'TW', iso3: 'TWN', dataNote: TAIWAN_DATA_NOTE });
+      return;
+    }
+    // The remaining aggregate/unallocated entities ("Europe EFTA, nes",
+    // "Southern African Customs Union (...1999)") don't correspond to one
+    // identifiable country the way 490 does — their ISO3 stand-in contains
+    // a digit (R20, ZA1) instead of being a proper alpha-3 code. They still
+    // carry real trade value (folded into totals, not partner breakdowns —
+    // see the header note), just never become a clickable globe country.
     if (!iso3 || /\d/.test(iso3)) {
       excluded.push({ code, name });
       return;
@@ -369,6 +388,7 @@ function computeYear(provisional, agg, countryMap, hs2Labels, hs4Labels) {
 
     result.set(info.iso3, {
       name: info.name,
+      dataNote: info.dataNote || null,
       data: {
         provisional,
         exports_usd: toUsd(exports),
@@ -411,15 +431,17 @@ async function main() {
     const agg = await aggregateYear(file, countryMap);
     console.log(`  aggregated in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
     const yearData = computeYear(year === maxYear, agg, countryMap, hs2Labels, hs4Labels);
-    for (const [iso3, { name, data }] of yearData) {
-      if (!perCountry.has(iso3)) perCountry.set(iso3, { name, years: {} });
+    for (const [iso3, { name, dataNote, data }] of yearData) {
+      if (!perCountry.has(iso3)) perCountry.set(iso3, { name, dataNote, years: {} });
       perCountry.get(iso3).years[year] = data;
     }
   }
 
   mkdirSync(path.join(OUT_DIR, 'countries'), { recursive: true });
-  for (const [iso3, { name, years }] of perCountry) {
-    writeFileSync(path.join(OUT_DIR, 'countries', `${iso3}.json`), JSON.stringify({ iso3, name, years }));
+  for (const [iso3, { name, dataNote, years }] of perCountry) {
+    const record = { iso3, name, years };
+    if (dataNote) record.data_note = dataNote;
+    writeFileSync(path.join(OUT_DIR, 'countries', `${iso3}.json`), JSON.stringify(record));
   }
 
   writeFileSync(path.join(OUT_DIR, 'meta.json'), JSON.stringify({
