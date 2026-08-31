@@ -316,7 +316,7 @@
   .panel-close:hover { color: var(--text); }
   .panel-close:focus-visible { outline: 2px solid var(--border-hover); outline-offset: 2px; }
 
-  .panel-loading, .panel-empty {
+  .panel-empty {
     color: var(--hint);
     font-size: .85rem;
     line-height: 1.5;
@@ -475,6 +475,13 @@
 <!-- globe.gl is the library that does the 3D work. Loading it from a CDN
      (a public file host) means there is nothing to install to get started. -->
 <script src="https://cdn.jsdelivr.net/npm/globe.gl@2"></script>
+
+<!-- Pipeline output (pipeline/build.mjs), assigned to window.TRADE_DATA.
+     Loaded as a plain script tag rather than fetched as JSON so this page
+     keeps working when opened straight from Finder/Explorer via a
+     file:// URL — fetch()/XHR against file:// is blocked by Chrome's
+     local-file CORS rules, but a <script src> tag isn't. -->
+<script src="../build/trade-data.js"></script>
 
 <script>
   // ---------------------------------------------------------------
@@ -899,7 +906,7 @@
   //
   // State lives in three variables:
   //   panelState     — { feature, iso3, status, data? } | null.
-  //                    status is 'loading' | 'error' | 'empty' | 'ready'.
+  //                    status is 'error' | 'empty' | 'ready'.
   //   panelYear      — which of data.years is currently shown. Reset to
   //                    the latest year every time a *new* country opens.
   //   panelDirection — 'export' | 'import'. Deliberately *not* reset
@@ -913,19 +920,15 @@
 
   const panelEl = document.getElementById('trade-panel');
 
-  // iso3 -> Promise<data|null|undefined>. null means "fetched fine, no
-  // such file" (a real country with no BACI row); undefined means the
-  // fetch itself failed (offline, etc.) — kept distinct so the panel can
-  // tell "we don't track this place" apart from "try again".
-  const countryDataCache = new Map();
-  function fetchCountryData(iso3) {
-    if (!countryDataCache.has(iso3)) {
-      countryDataCache.set(iso3, fetch(`../build/countries/${iso3}.json`)
-        .then(res => (res.ok ? res.json() : null))
-        .catch(() => undefined));
-    }
-    return countryDataCache.get(iso3);
-  }
+  // window.TRADE_DATA comes from build/trade-data.js (see the <script> tag
+  // near the top of the file, and pipeline/build.mjs) — a plain object
+  // keyed by iso3, already in memory by the time anyone can click a
+  // country. TRADE_DATA is null only if that script tag itself failed to
+  // load (e.g. build/ is missing), which the panel treats as a distinct
+  // "error" state rather than "empty" — the latter specifically means "a
+  // real country BACI doesn't separately report", which this isn't.
+  const TRADE_DATA = window.TRADE_DATA || null;
+  if (!TRADE_DATA) console.warn('window.TRADE_DATA is missing — run `node pipeline/build.mjs` to generate build/trade-data.js');
 
   function flagForIso3(iso3) {
     const f = iso3ToFeature.get(iso3);
@@ -959,27 +962,20 @@
     return years[panelYear] || years[String(Math.max(...Object.keys(years).map(Number)))];
   }
 
-  async function openPanel(feature) {
+  function openPanel(feature) {
     const iso3 = featureCode(feature);
-    panelYear = null; // re-picked once data arrives, see below
-    panelState = { feature, iso3, status: 'loading' };
-    panelEl.classList.add('visible');
-    renderPanelContent();
+    const data = TRADE_DATA ? TRADE_DATA[iso3] : undefined;
 
-    const data = await fetchCountryData(iso3);
-    // The user may have clicked elsewhere while this was in flight —
-    // don't let a slow, stale response clobber whatever's now showing.
-    if (!panelState || panelState.iso3 !== iso3) return;
-
-    if (data === undefined) {
+    if (!TRADE_DATA) {
       panelState = { feature, iso3, status: 'error' };
-    } else if (data === null) {
+    } else if (!data) {
       panelState = { feature, iso3, status: 'empty' };
     } else {
       const years = Object.keys(data.years).map(Number);
       panelYear = String(Math.max(...years));
       panelState = { feature, iso3, status: 'ready', data };
     }
+    panelEl.classList.add('visible');
     renderPanelContent();
   }
 
@@ -1039,12 +1035,8 @@
         <button class="panel-close" data-action="close" aria-label="Close">&#10005;</button>
       </div>`;
 
-    if (status === 'loading') {
-      panelEl.innerHTML = header + `<div class="panel-loading">Loading trade data&hellip;</div>`;
-      return;
-    }
     if (status === 'error') {
-      panelEl.innerHTML = header + `<div class="panel-empty">Couldn&rsquo;t load trade data &mdash; check your connection and try again.</div>`;
+      panelEl.innerHTML = header + `<div class="panel-empty">Couldn&rsquo;t load trade data &mdash; build/trade-data.js is missing. Run <code>node pipeline/build.mjs</code> and reload.</div>`;
       globe.arcsData([]);
       return;
     }

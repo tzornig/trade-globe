@@ -438,11 +438,23 @@ async function main() {
   }
 
   mkdirSync(path.join(OUT_DIR, 'countries'), { recursive: true });
+  const bundle = {};
   for (const [iso3, { name, dataNote, years }] of perCountry) {
     const record = { iso3, name, years };
     if (dataNote) record.data_note = dataNote;
+    // Two forms of the same data, for two different ways of running the
+    // app: individual files for a server-hosted setup that can afford to
+    // fetch one country at a time (relevant once 30 years of history
+    // makes "load everything up front" too big), and — what web/index.html
+    // actually uses today — one bundle below assigned to a global, loaded
+    // via a plain <script> tag rather than fetch(). fetch()/XHR against
+    // file:// URLs is blocked by Chrome's local-file CORS rules, which is
+    // exactly the case someone just double-clicking index.html from
+    // Finder hits; a <script src> tag isn't subject to that restriction.
     writeFileSync(path.join(OUT_DIR, 'countries', `${iso3}.json`), JSON.stringify(record));
+    bundle[iso3] = record;
   }
+  writeFileSync(path.join(OUT_DIR, 'trade-data.js'), `window.TRADE_DATA = ${JSON.stringify(bundle)};\n`);
 
   writeFileSync(path.join(OUT_DIR, 'meta.json'), JSON.stringify({
     generated_at: new Date().toISOString(),
