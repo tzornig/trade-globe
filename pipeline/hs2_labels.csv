@@ -1,0 +1,98 @@
+chapter,official_title,short_label
+01,"Live animals",Live animals
+02,"Meat and edible meat offal",Meat
+03,"Fish and crustaceans, molluscs and other aquatic invertebrates",Fish & seafood
+04,"Dairy produce; birds' eggs; natural honey; edible animal products n.e.s.",Dairy, eggs & honey
+05,"Products of animal origin, not elsewhere specified",Other animal products
+06,"Live trees and other plants; bulbs, roots; cut flowers and foliage",Live plants & flowers
+07,"Edible vegetables and certain roots and tubers",Vegetables
+08,"Edible fruit and nuts; citrus or melon peel",Fruit & nuts
+09,"Coffee, tea, maté and spices",Coffee, tea & spices
+10,"Cereals",Cereals & grains
+11,"Milling products; malt; starches; inulin; wheat gluten",Milling products & starches
+12,"Oil seeds and oleaginous fruits; industrial/medicinal plants; straw and fodder",Oilseeds & industrial plants
+13,"Lac; gums, resins and other vegetable saps and extracts",Plant saps, gums & resins
+14,"Vegetable plaiting materials; vegetable products n.e.s.",Other vegetable products
+15,"Animal, vegetable or microbial fats and oils; edible fats; waxes",Fats & oils
+16,"Preparations of meat, fish, crustaceans or molluscs",Prepared meat & fish
+17,"Sugars and sugar confectionery",Sugar & confectionery
+18,"Cocoa and cocoa preparations",Cocoa & chocolate
+19,"Preparations of cereals, flour, starch or milk; pastrycooks' products",Cereal & flour preparations
+20,"Preparations of vegetables, fruit, nuts or other plant parts",Prepared fruit & vegetables
+21,"Miscellaneous edible preparations",Misc. food preparations
+22,"Beverages, spirits and vinegar",Beverages & spirits
+23,"Residues and waste from the food industries; prepared animal fodder",Food industry residues & animal feed
+24,"Tobacco and manufactured tobacco substitutes",Tobacco
+25,"Salt; sulphur; earths and stone; plastering materials, lime and cement",Salt, stone & cement materials
+26,"Ores, slag and ash",Ores & slag
+27,"Mineral fuels, mineral oils and products of their distillation; bituminous substances; mineral waxes",Mineral fuels & oils
+28,"Inorganic chemicals; compounds of precious metals, rare-earth metals, radioactive elements",Inorganic chemicals
+29,"Organic chemicals",Organic chemicals
+30,"Pharmaceutical products",Pharmaceuticals
+31,"Fertilisers",Fertilisers
+32,"Tanning/dyeing extracts; dyes, pigments, paints, varnishes; putty; inks",Dyes, paints & inks
+33,"Essential oils and resinoids; perfumery, cosmetic or toilet preparations",Perfumes & cosmetics
+34,"Soap, organic surface-active agents, washing/lubricating preparations, waxes, candles",Soaps & cleaning agents
+35,"Albuminoidal substances; modified starches; glues; enzymes",Glues, enzymes & starches
+36,"Explosives; pyrotechnic products; matches; pyrophoric alloys",Explosives & pyrotechnics
+37,"Photographic or cinematographic goods",Photographic goods
+38,"Miscellaneous chemical products",Misc. chemical products
+39,"Plastics and articles thereof",Plastics
+40,"Rubber and articles thereof",Rubber
+41,"Raw hides and skins (other than furskins) and leather",Raw hides & leather
+42,"Articles of leather; saddlery and harness; travel goods, handbags",Leather goods & travel bags
+43,"Furskins and artificial fur; manufactures thereof",Furskins & fur articles
+44,"Wood and articles of wood; wood charcoal",Wood & wood articles
+45,"Cork and articles of cork",Cork
+46,"Manufactures of straw, esparto or other plaiting materials; basketware",Straw & basketware
+47,"Wood pulp; recovered (waste and scrap) paper or paperboard",Wood pulp & paper waste
+48,"Paper and paperboard; articles of paper pulp, paper or paperboard",Paper & paperboard
+49,"Printed books, newspapers, pictures; other printing industry products",Printed books & publications
+50,"Silk",Silk
+51,"Wool, fine or coarse animal hair; horsehair yarn and fabric",Wool & animal hair
+52,"Cotton",Cotton
+53,"Other vegetable textile fibres; paper yarn and woven fabric of paper yarn",Other plant textile fibres
+54,"Man-made filaments; strip and the like of man-made textile materials",Man-made filament yarn
+55,"Man-made staple fibres",Man-made staple fibres
+56,"Wadding, felt and nonwovens; special yarns; twine, cordage, rope and cables",Wadding, felt & rope
+57,"Carpets and other textile floor coverings",Carpets & floor coverings
+58,"Special woven fabrics; tufted fabrics; lace; tapestries; trimmings; embroidery",Special fabrics, lace & embroidery
+59,"Impregnated, coated, covered or laminated textile fabrics; industrial textile articles",Coated & industrial textiles
+60,"Knitted or crocheted fabrics",Knitted fabrics
+61,"Articles of apparel and clothing accessories, knitted or crocheted",Knitted apparel
+62,"Articles of apparel and clothing accessories, not knitted or crocheted",Woven apparel
+63,"Other made-up textile articles; sets; worn clothing and rags",Other textile articles & worn clothing
+64,"Footwear, gaiters and the like; parts thereof",Footwear
+65,"Headgear and parts thereof",Headgear
+66,"Umbrellas, sun umbrellas, walking-sticks, seat-sticks, whips, riding-crops",Umbrellas & walking-sticks
+67,"Prepared feathers and down; artificial flowers; articles of human hair",Feathers, artificial flowers & hair articles
+68,"Articles of stone, plaster, cement, asbestos, mica or similar materials",Stone, plaster & cement articles
+69,"Ceramic products",Ceramics
+70,"Glass and glassware",Glass & glassware
+71,"Natural/cultured pearls, precious/semi-precious stones, precious metals, jewellery, coin",Precious stones, metals & jewellery
+72,"Iron and steel",Iron & steel (raw)
+73,"Articles of iron or steel",Iron & steel articles
+74,"Copper and articles thereof",Copper
+75,"Nickel and articles thereof",Nickel
+76,"Aluminium and articles thereof",Aluminium
+78,"Lead and articles thereof",Lead
+79,"Zinc and articles thereof",Zinc
+80,"Tin and articles thereof",Tin
+81,"Other base metals; cermets; articles thereof",Other base metals
+82,"Tools, implements, cutlery, spoons and forks, of base metal",Metal tools & cutlery
+83,"Miscellaneous articles of base metal",Misc. metal articles
+84,"Nuclear reactors, boilers, machinery and mechanical appliances; parts thereof",Industrial machinery & engines
+85,"Electrical machinery and equipment; sound/TV recorders and reproducers; parts",Electronics & electrical equipment
+86,"Railway or tramway locomotives, rolling-stock and parts; track fixtures; signalling equipment",Railway equipment
+87,"Vehicles other than railway/tramway rolling-stock, and parts and accessories",Motor vehicles & parts
+88,"Aircraft, spacecraft, and parts thereof",Aircraft & spacecraft
+89,"Ships, boats and floating structures",Ships & boats
+90,"Optical, photographic, measuring, checking, precision, medical or surgical instruments and apparatus",Precision & medical instruments
+91,"Clocks and watches and parts thereof",Clocks & watches
+92,"Musical instruments; parts and accessories",Musical instruments
+93,"Arms and ammunition; parts and accessories thereof",Arms & ammunition
+94,"Furniture; bedding, mattresses, cushions; lamps and lighting fittings; illuminated signs; prefab buildings",Furniture & lighting
+95,"Toys, games and sports requisites; parts and accessories",Toys & sporting goods
+96,"Miscellaneous manufactured articles (brooms, buttons, pens, etc.)",Misc. manufactured articles
+97,"Works of art, collectors' pieces and antiques",Art & antiques
+99,"Commodities not specified according to kind",Unspecified

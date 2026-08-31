@@ -1,0 +1,10 @@
+{
+  "name": "trade-globe-pipeline",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Preprocesses raw BACI trade CSVs into small per-country JSON summaries consumed by web/index.html.",
+  "scripts": {
+    "build": "node build.mjs"
+  }
+}
