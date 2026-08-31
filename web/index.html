@@ -39,6 +39,15 @@
     --text: #E6EDEB;
     --hint: #8399A0;
     --atmosphere: #57B8AF;
+    /* Trade panel: a glass card floating over the globe, plus the
+       export/import colour pair used for both its bars and the globe's
+       arcs — kept as one pair so a viewer can tell the two directions
+       apart at a glance in either place. */
+    --panel-bg: rgba(14, 26, 29, 0.90);
+    --bar-track: rgba(230, 237, 235, 0.10);
+    --export-color: #57B8AF;
+    --import-color: #E3A857;
+    --negative: #E2685C;
   }
   :root[data-theme="light"] {
     --bg: #F4EEE1;
@@ -50,6 +59,11 @@
     --text: #241F16;
     --hint: #6B6252;
     --atmosphere: #8FB8B4;
+    --panel-bg: rgba(250, 247, 238, 0.92);
+    --bar-track: rgba(36, 31, 22, 0.08);
+    --export-color: #0B5D57;
+    --import-color: #B5651D;
+    --negative: #B3372C;
   }
 
   /* The globe fills the whole window, so we strip the browser's default
@@ -222,6 +236,200 @@
     font-size: 1.05em;
     text-align: center;
   }
+
+  /* ---------------------------------------------------------------
+     Trade panel — a floating card on the right, mirroring the search
+     box on the left. Hidden (collapsed + faded) until a country is
+     selected; its content is rendered by renderPanelContent() in the
+     script below, so beyond structural/state classes this stays mostly
+     free of markup-specific rules.
+     --------------------------------------------------------------- */
+  #trade-panel {
+    position: fixed;
+    top: 1.5rem;
+    right: 1.5rem;
+    width: 23rem;
+    max-width: calc(100vw - 3rem);
+    max-height: calc(100vh - 3rem);
+    overflow-y: auto;
+    box-sizing: border-box;
+    padding: 1.25rem 1.25rem 1.4rem;
+    border-radius: 1.1rem;
+    border: 1px solid var(--border);
+    background: var(--panel-bg);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    color: var(--text);
+    font-size: .9rem;
+    /* Collapsed by default — .visible is toggled alongside a country
+       being selected/deselected, same idea as #readout .name's opacity
+       transition but with a slight vertical settle too. */
+    opacity: 0;
+    transform: translateY(-6px);
+    pointer-events: none;
+    transition: opacity 180ms, transform 180ms;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+  #trade-panel.visible {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+  }
+  #trade-panel::-webkit-scrollbar { width: 8px; }
+  #trade-panel::-webkit-scrollbar-track { background: transparent; }
+  #trade-panel::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+  }
+
+  .panel-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: .75rem;
+    margin-bottom: 1rem;
+  }
+  .panel-title {
+    font-size: 1.3rem;
+    font-weight: 700;
+    letter-spacing: -.02em;
+    line-height: 1.25;
+  }
+  .panel-close {
+    flex: none;
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 50%;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--hint);
+    font-size: .85rem;
+    line-height: 1;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .panel-close:hover { color: var(--text); }
+  .panel-close:focus-visible { outline: 2px solid var(--border-hover); outline-offset: 2px; }
+
+  .panel-loading, .panel-empty {
+    color: var(--hint);
+    font-size: .85rem;
+    line-height: 1.5;
+    padding: .5rem 0 .25rem;
+  }
+
+  /* Year tabs and the export/import switch share the same segmented-
+     control shape, just with a different active treatment — the year
+     tabs are a neutral highlight, direction is colour-coded so a
+     viewer always knows which side of the trade they're looking at. */
+  .panel-years, .panel-direction {
+    display: flex;
+    gap: .3rem;
+    margin-bottom: .8rem;
+    padding: .2rem;
+    border-radius: .8rem;
+    border: 1px solid var(--border);
+  }
+  .panel-years button, .panel-direction button {
+    flex: 1;
+    padding: .4rem 0;
+    border-radius: .55rem;
+    border: none;
+    background: transparent;
+    color: var(--hint);
+    font: inherit;
+    font-size: .8rem;
+    font-weight: 600;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .panel-years button.active { background: var(--land-hover); color: var(--text); }
+  .panel-direction button.active.export { background: var(--export-color); color: var(--bg); }
+  .panel-direction button.active.import { background: var(--import-color); color: var(--bg); }
+  .panel-years button:focus-visible, .panel-direction button:focus-visible {
+    outline: 2px solid var(--border-hover);
+    outline-offset: 1px;
+  }
+
+  .panel-stat-value {
+    font-size: 2rem;
+    font-weight: 700;
+    letter-spacing: -.02em;
+  }
+  .panel-stat-meta {
+    font-size: .76rem;
+    color: var(--hint);
+    margin-top: .1rem;
+  }
+  .panel-balance {
+    font-size: .82rem;
+    color: var(--hint);
+    margin-top: .5rem;
+    padding-bottom: .3rem;
+  }
+  .panel-balance .amt.positive { color: var(--export-color); font-weight: 600; }
+  .panel-balance .amt.negative { color: var(--negative); font-weight: 600; }
+
+  .panel-section { margin-top: 1.15rem; }
+  .panel-section h4 {
+    margin: 0 0 .05rem;
+    font-size: .7rem;
+    text-transform: uppercase;
+    letter-spacing: .06em;
+    color: var(--hint);
+    font-weight: 700;
+  }
+  .panel-section .subtext {
+    font-size: .72rem;
+    color: var(--hint);
+    margin-bottom: .55rem;
+    line-height: 1.4;
+  }
+
+  .panel-row { padding: .3rem 0; }
+  .panel-row .rowname {
+    display: flex;
+    justify-content: space-between;
+    gap: .6rem;
+    font-size: .84rem;
+    margin-bottom: .25rem;
+  }
+  .panel-row .rowname .val { flex: none; color: var(--hint); }
+  .panel-row .bar-track {
+    height: .32rem;
+    border-radius: 999px;
+    background: var(--bar-track);
+    overflow: hidden;
+  }
+  .panel-row .bar-fill { height: 100%; border-radius: 999px; }
+  .panel-row .reciprocal { font-size: .68rem; color: var(--hint); margin-top: .22rem; }
+
+  .panel-chip-row { display: flex; flex-wrap: wrap; gap: .4rem; }
+  .panel-chip {
+    font-size: .76rem;
+    padding: .3rem .6rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+  }
+  .panel-chip .rca { color: var(--hint); font-size: .68rem; margin-left: .3rem; }
+
+  .panel-concentration { font-size: .78rem; color: var(--hint); margin-top: .4rem; }
+
+  .panel-note {
+    font-size: .7rem;
+    color: var(--hint);
+    line-height: 1.5;
+    font-style: italic;
+    margin-top: 1rem;
+    padding-top: .8rem;
+    border-top: 1px solid var(--border);
+  }
+  .panel-note + .panel-note { margin-top: .5rem; padding-top: 0; border-top: none; }
 </style>
 </head>
 <body>
@@ -249,6 +457,11 @@
 </div>
 
 <button id="theme-toggle" type="button"></button>
+
+<!-- Populated entirely by renderPanelContent() in the script below —
+     see the "Trade panel" section there for the state machine
+     (loading/error/empty/ready) this container renders. -->
+<div id="trade-panel" aria-live="polite"></div>
 
 <div id="readout">
   <div class="name" id="country">
@@ -279,6 +492,8 @@
       border: val('--border'),
       borderHover: val('--border-hover'),
       atmosphere: val('--atmosphere'),
+      exportColor: val('--export-color'),
+      importColor: val('--import-color'),
     };
   };
 
@@ -356,6 +571,13 @@
   // All loaded country features, kept around so the search box has
   // something to filter. Populated once the fetch below resolves.
   let countries = [];
+
+  // iso3 -> Natural Earth feature / centroid, both built alongside
+  // `countries` once it's populated. Used by the trade panel to turn a
+  // BACI partner's ISO3 into a flag (flagForIso3) and an arc endpoint
+  // (updateArcs) — see the "Trade panel" section below.
+  const iso3ToFeature = new Map();
+  const centroidByIso3 = new Map();
 
   const nameEl = document.getElementById('country');
   const flagEl = document.getElementById('country-flag');
@@ -449,6 +671,11 @@
       .atmosphereColor(colors.atmosphere);
     globe.globeMaterial().color.set(colors.ocean);
     applyPolygonStyle();
+    // The arcs' colour comes from these same CSS vars — repaint them too
+    // so flipping the theme mid-panel doesn't leave stale-coloured arcs.
+    if (panelState && panelState.status === 'ready') {
+      updateArcs(panelState.feature, currentPanelYearData(), panelDirection === 'export');
+    }
   }
 
   // ---------------------------------------------------------------
@@ -650,6 +877,10 @@
     searchInput.value = feature.properties.ADMIN;
     closeDropdown();
     searchInput.blur();
+
+    // Search and a direct globe click both funnel through here, so both
+    // open the trade panel the same way.
+    openPanel(feature);
   }
 
   // A feature's identity for de-duplication across the two datasets.
@@ -659,6 +890,277 @@
   const featureCode = f => f.properties.ISO_A3 !== '-99'
     ? f.properties.ISO_A3
     : f.properties.ADM0_A3;
+
+  // ---------------------------------------------------------------
+  // Trade panel. Fetches pipeline/-built per-country JSON on demand
+  // (build/countries/{ISO3}.json — see pipeline/build.mjs) and renders
+  // it into #trade-panel, plus mirrors the active partners as arcs on
+  // the globe itself.
+  //
+  // State lives in three variables:
+  //   panelState     — { feature, iso3, status, data? } | null.
+  //                    status is 'loading' | 'error' | 'empty' | 'ready'.
+  //   panelYear      — which of data.years is currently shown. Reset to
+  //                    the latest year every time a *new* country opens.
+  //   panelDirection — 'export' | 'import'. Deliberately *not* reset
+  //                    between countries — someone comparing who
+  //                    everyone imports oil from shouldn't have to
+  //                    re-toggle it for every click.
+  // ---------------------------------------------------------------
+  let panelState = null;
+  let panelYear = null;
+  let panelDirection = 'export';
+
+  const panelEl = document.getElementById('trade-panel');
+
+  // iso3 -> Promise<data|null|undefined>. null means "fetched fine, no
+  // such file" (a real country with no BACI row); undefined means the
+  // fetch itself failed (offline, etc.) — kept distinct so the panel can
+  // tell "we don't track this place" apart from "try again".
+  const countryDataCache = new Map();
+  function fetchCountryData(iso3) {
+    if (!countryDataCache.has(iso3)) {
+      countryDataCache.set(iso3, fetch(`../build/countries/${iso3}.json`)
+        .then(res => (res.ok ? res.json() : null))
+        .catch(() => undefined));
+    }
+    return countryDataCache.get(iso3);
+  }
+
+  function flagForIso3(iso3) {
+    const f = iso3ToFeature.get(iso3);
+    return f ? flagEmoji(f) : '';
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    }[c]));
+  }
+
+  // BACI values arrive as whole dollars (the pipeline already converts
+  // from thousand-USD) — scaled to T/B/M/K here purely for display.
+  function formatUsd(v) {
+    const sign = v < 0 ? '-' : '';
+    const abs = Math.abs(v);
+    if (abs >= 1e12) return `${sign}$${(abs / 1e12).toFixed(2)}T`;
+    if (abs >= 1e9) return `${sign}$${(abs / 1e9).toFixed(1)}B`;
+    if (abs >= 1e6) return `${sign}$${(abs / 1e6).toFixed(1)}M`;
+    if (abs >= 1e3) return `${sign}$${(abs / 1e3).toFixed(0)}K`;
+    return `${sign}$${abs.toFixed(0)}`;
+  }
+  const formatPct = v => `${(v * 100).toFixed(1)}%`;
+
+  // The year currently on screen, defaulting to the freshest one loaded —
+  // shared by applyGlobeColors()'s arc-repaint and renderPanelContent().
+  function currentPanelYearData() {
+    if (!panelState || panelState.status !== 'ready') return null;
+    const years = panelState.data.years;
+    return years[panelYear] || years[String(Math.max(...Object.keys(years).map(Number)))];
+  }
+
+  async function openPanel(feature) {
+    const iso3 = featureCode(feature);
+    panelYear = null; // re-picked once data arrives, see below
+    panelState = { feature, iso3, status: 'loading' };
+    panelEl.classList.add('visible');
+    renderPanelContent();
+
+    const data = await fetchCountryData(iso3);
+    // The user may have clicked elsewhere while this was in flight —
+    // don't let a slow, stale response clobber whatever's now showing.
+    if (!panelState || panelState.iso3 !== iso3) return;
+
+    if (data === undefined) {
+      panelState = { feature, iso3, status: 'error' };
+    } else if (data === null) {
+      panelState = { feature, iso3, status: 'empty' };
+    } else {
+      const years = Object.keys(data.years).map(Number);
+      panelYear = String(Math.max(...years));
+      panelState = { feature, iso3, status: 'ready', data };
+    }
+    renderPanelContent();
+  }
+
+  function closePanel() {
+    panelState = null;
+    panelEl.classList.remove('visible');
+    panelEl.innerHTML = '';
+    selected = null;
+    if (globe) {
+      globe.arcsData([]);
+      applyPolygonStyle();
+    }
+    updateLabel();
+    searchInput.value = '';
+  }
+
+  // Arcs mirror whichever direction/year the panel is currently showing.
+  // Partners with no globe polygon (Hong Kong, Macao, ...) are silently
+  // skipped — there's no centroid to draw an endpoint at.
+  function updateArcs(feature, yearData, isExport) {
+    const origin = centroidByIso3.get(featureCode(feature));
+    if (!origin || !yearData) { globe.arcsData([]); return; }
+
+    const partners = isExport ? yearData.top_export_partners : yearData.top_import_partners;
+    const arcs = partners
+      .map(p => {
+        const dest = centroidByIso3.get(p.iso3);
+        return dest ? {
+          startLat: origin.centerLat, startLng: origin.centerLng,
+          endLat: dest.centerLat, endLng: dest.centerLng,
+          share: p.share,
+        } : null;
+      })
+      .filter(Boolean);
+
+    const arcColor = isExport ? colors.exportColor : colors.importColor;
+    globe
+      .arcsData(arcs)
+      .arcColor(() => arcColor)
+      // Bigger partners arc a little higher and thicker so the biggest
+      // trade relationships read as visually dominant, not just first-
+      // in-list.
+      .arcAltitude(d => 0.15 + d.share * 0.35)
+      .arcStroke(d => 0.3 + d.share * 2.2)
+      .arcDashLength(0.4)
+      .arcDashGap(0.2)
+      .arcDashAnimateTime(4000)
+      .arcsTransitionDuration(300);
+  }
+
+  function renderPanelContent() {
+    if (!panelState) { panelEl.innerHTML = ''; return; }
+    const { feature, status } = panelState;
+    const header = `
+      <div class="panel-header">
+        <div class="panel-title">${flagEmoji(feature)} ${escapeHtml(feature.properties.ADMIN)}</div>
+        <button class="panel-close" data-action="close" aria-label="Close">&#10005;</button>
+      </div>`;
+
+    if (status === 'loading') {
+      panelEl.innerHTML = header + `<div class="panel-loading">Loading trade data&hellip;</div>`;
+      return;
+    }
+    if (status === 'error') {
+      panelEl.innerHTML = header + `<div class="panel-empty">Couldn&rsquo;t load trade data &mdash; check your connection and try again.</div>`;
+      globe.arcsData([]);
+      return;
+    }
+    if (status === 'empty') {
+      panelEl.innerHTML = header + `<div class="panel-empty">No trade data available. BACI (the trade database behind this) doesn&rsquo;t separately report every territory &mdash; this is usually a very small, disputed, or non-UN-member place.</div>`;
+      globe.arcsData([]);
+      return;
+    }
+
+    const { data } = panelState;
+    const years = Object.keys(data.years).map(Number).sort((a, b) => b - a);
+    const y = currentPanelYearData();
+    const isExport = panelDirection === 'export';
+
+    const yearTabs = years.map(yr => `
+      <button data-action="year" data-year="${yr}" class="${String(yr) === panelYear ? 'active' : ''}">
+        ${yr}${data.years[yr].provisional ? '&thinsp;&bull;' : ''}
+      </button>`).join('');
+
+    const directionToggle = `
+      <div class="panel-direction">
+        <button data-action="direction" data-direction="export" class="${isExport ? 'active export' : ''}">Exports</button>
+        <button data-action="direction" data-direction="import" class="${!isExport ? 'active import' : ''}">Imports</button>
+      </div>`;
+
+    const totalUsd = isExport ? y.exports_usd : y.imports_usd;
+    const rank = isExport ? y.rank_exports : y.rank_imports;
+    const worldShare = isExport ? y.world_share_exports : y.world_share_imports;
+    const balance = y.balance_usd;
+
+    const stats = `
+      <div class="panel-stat-value">${formatUsd(totalUsd)}</div>
+      <div class="panel-stat-meta">${isExport ? 'exports' : 'imports'} in ${panelYear} &middot; world rank #${rank} &middot; ${formatPct(worldShare)} of world total</div>
+      <div class="panel-balance">Trade balance:
+        <span class="amt ${balance >= 0 ? 'positive' : 'negative'}">${balance >= 0 ? '+' : ''}${formatUsd(balance)}</span>
+      </div>`;
+
+    const barColor = isExport ? 'var(--export-color)' : 'var(--import-color)';
+
+    const partners = isExport ? y.top_export_partners : y.top_import_partners;
+    const partnerRows = partners.map(p => {
+      const reciprocal = p.their_rank_of_us
+        ? `${flagForIso3(p.iso3)} ranks you #${p.their_rank_of_us} among ${isExport ? 'its suppliers' : 'its customers'}`
+        : '';
+      return `
+        <div class="panel-row">
+          <div class="rowname"><span>${flagForIso3(p.iso3)} ${escapeHtml(p.name)}</span><span class="val">${formatUsd(p.value_usd)}</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width:${(p.share * 100).toFixed(1)}%;background:${barColor}"></div></div>
+          ${reciprocal ? `<div class="reciprocal">${reciprocal}</div>` : ''}
+        </div>`;
+    }).join('');
+
+    const products = isExport ? y.top_export_products : y.top_import_products;
+    const productRows = products.map(p => `
+      <div class="panel-row">
+        <div class="rowname"><span>${escapeHtml(p.label)}</span><span class="val">${formatUsd(p.value_usd)}</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:${(p.share * 100).toFixed(1)}%;background:${barColor}"></div></div>
+      </div>`).join('');
+
+    const rcaSection = y.specializes_in.length ? `
+      <div class="panel-section">
+        <h4>Specializes in (exports)</h4>
+        <div class="subtext">Products this country exports at a far higher share than the rest of the world does &mdash; not just what it sells the most of.</div>
+        <div class="panel-chip-row">
+          ${y.specializes_in.map(s => `<span class="panel-chip">${escapeHtml(s.label)}<span class="rca">${s.rca.toFixed(1)}&times;</span></span>`).join('')}
+        </div>
+      </div>` : '';
+
+    const concShare = isExport ? y.concentration.export_partner_top3_share : y.concentration.import_partner_top3_share;
+    const concentration = `<div class="panel-concentration">${formatPct(concShare)} of ${isExport ? 'exports go to' : 'imports come from'} its top 3 partners.</div>`;
+
+    // Both sources here are trusted (a fixed string / our own pipeline
+    // output), not user input — data_note still gets escapeHtml() since
+    // it's read from a JSON file rather than written inline, same as any
+    // other value pulled from `data` above.
+    const notes = [
+      y.provisional
+        ? `${panelYear} is the most recent year BACI has &mdash; it&rsquo;s preliminary and may be revised in a future update.`
+        : null,
+      data.data_note ? escapeHtml(data.data_note) : null,
+    ].filter(Boolean).map(n => `<div class="panel-note">${n}</div>`).join('');
+
+    panelEl.innerHTML = header + `
+      <div class="panel-years">${yearTabs}</div>
+      ${directionToggle}
+      ${stats}
+      <div class="panel-section">
+        <h4>Top ${isExport ? 'export destinations' : 'import sources'}</h4>
+        ${partnerRows}
+        ${concentration}
+      </div>
+      <div class="panel-section">
+        <h4>Top ${isExport ? 'exports' : 'imports'} by category</h4>
+        ${productRows}
+      </div>
+      ${rcaSection}
+      ${notes}`;
+
+    updateArcs(feature, y, isExport);
+  }
+
+  // Single delegated listener for every button the panel ever renders —
+  // simpler than re-binding handlers on every renderPanelContent() call.
+  panelEl.addEventListener('click', e => {
+    const btn = e.target.closest('button[data-action]');
+    if (!btn) return;
+    if (btn.dataset.action === 'close') {
+      closePanel();
+    } else if (btn.dataset.action === 'year') {
+      panelYear = btn.dataset.year;
+      renderPanelContent();
+    } else if (btn.dataset.action === 'direction') {
+      panelDirection = btn.dataset.direction;
+      renderPanelContent();
+    }
+  });
 
   Promise.all([
     fetch(COUNTRIES_URL).then(res => res.json()),
@@ -677,6 +1179,18 @@
         .filter(f => !baseCodes.has(featureCode(f)));
 
       countries = baseCountries.concat(smallCountries);
+
+      // Lookups the trade panel needs: a partner's ISO3 (from the BACI
+      // JSON) back to its Natural Earth feature, for its flag and — via
+      // boundingBox() — a centroid to anchor an arc endpoint at. Partners
+      // with no globe polygon at all (Hong Kong, Macao, ...) simply won't
+      // have an entry here; callers skip those rather than guessing.
+      countries.forEach(f => {
+        const code = featureCode(f);
+        iso3ToFeature.set(code, f);
+        const { centerLat, centerLng } = boundingBox(f);
+        centroidByIso3.set(code, { centerLat, centerLng });
+      });
 
       globe = Globe({
         // A plain WebGL depth buffer loses precision fast at globe scale,
@@ -714,12 +1228,11 @@
           updateLabel();
         })
 
-        // For now, clicking just prints to the browser console.
-        // Later this is what opens the trade panel.
+        // A click behaves exactly like picking the same country from the
+        // search box — same fly-to, same highlight, same trade panel.
         .onPolygonClick(feature => {
           if (!feature) return;
-          console.log('clicked:', feature.properties.ADMIN,
-                      '| ISO3:', feature.properties.ISO_A3);
+          selectCountry(feature);
         });
 
       // Colours (background, atmosphere, ocean material, land/border) all
