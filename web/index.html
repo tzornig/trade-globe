@@ -34,6 +34,7 @@
     --ocean: #0E2A2E;
     --land: rgba(30, 62, 66, 0.85);
     --land-hover: rgba(87, 184, 175, 0.55);
+    --land-partner: rgba(87, 184, 175, 0.42);
     --border: rgba(120, 150, 155, 0.45);
     --border-hover: #7FE3D8;
     --text: #E6EDEB;
@@ -54,6 +55,7 @@
     --ocean: #E8E2D5;
     --land: rgba(250, 247, 238, 0.95);
     --land-hover: rgba(20, 112, 106, 0.78);
+    --land-partner: rgba(20, 112, 106, 0.32);
     --border: rgba(118, 104, 82, 0.4);
     --border-hover: #0B5D57;
     --text: #241F16;
@@ -75,6 +77,19 @@
     overflow: hidden;
     background: var(--bg);
     font-family: "Helvetica Neue", Arial, sans-serif;
+  }
+
+  /* Cross-fades the page chrome's colours when the theme toggle flips,
+     instead of the custom properties above swapping instantly — a hard cut
+     between the light and dark palettes across the whole screen reads as a
+     strobe if the toggle gets clicked a few times quickly. The globe itself
+     (background/ocean/atmosphere) isn't CSS-driven, so it's cross-faded
+     separately in JS — see crossfadeGlobeColors() below. #trade-panel gets
+     the same treatment folded into its own transition list further down,
+     since a second rule here would just lose to it on cascade order. */
+  html, body, #readout, #theme-toggle, #country-search,
+  #search-results-wrap, .panel-close {
+    transition: background-color 320ms ease, border-color 320ms ease, color 320ms ease;
   }
 
   /* This empty div is where the globe gets drawn. */
@@ -267,7 +282,8 @@
     opacity: 0;
     transform: translateY(-6px);
     pointer-events: none;
-    transition: opacity 180ms, transform 180ms;
+    transition: opacity 180ms, transform 180ms,
+      background-color 320ms ease, border-color 320ms ease, color 320ms ease;
     scrollbar-width: thin;
     scrollbar-color: var(--border) transparent;
   }
@@ -496,6 +512,7 @@
       ocean: val('--ocean'),
       land: val('--land'),
       landHover: val('--land-hover'),
+      landPartner: val('--land-partner'),
       border: val('--border'),
       borderHover: val('--border-hover'),
       atmosphere: val('--atmosphere'),
@@ -505,6 +522,28 @@
   };
 
   let colors = readColors();
+
+  // Canvas fillStyle is a reliable way to let the browser itself normalise
+  // any CSS colour string (hex or rgba()) into components that can be
+  // interpolated — simpler and more robust than hand-parsing the mix of
+  // syntaxes this file's colour tokens use.
+  const colorParseCtx = document.createElement('canvas').getContext('2d');
+  function parseColor(css) {
+    colorParseCtx.fillStyle = '#000';
+    colorParseCtx.fillStyle = css;
+    const normalized = colorParseCtx.fillStyle;
+    if (normalized[0] === '#') {
+      const n = parseInt(normalized.slice(1), 16);
+      return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255, a: 1 };
+    }
+    const [r, g, b, a = 1] = normalized.match(/[\d.]+/g).map(Number);
+    return { r, g, b, a };
+  }
+  function mixColor(from, to, t) {
+    const mix = (a, b) => a + (b - a) * t;
+    return { r: mix(from.r, to.r), g: mix(from.g, to.g), b: mix(from.b, to.b), a: mix(from.a, to.a) };
+  }
+  const colorToCss = c => `rgba(${c.r}, ${c.g}, ${c.b}, ${c.a})`;
 
   const toggleBtn = document.getElementById('theme-toggle');
 
@@ -522,8 +561,23 @@
     updateToggleButton(theme);
 
     // The globe may not exist yet (still loading country shapes) — the CSS
-    // vars still take effect on their own in that case, nothing more to do.
-    if (globe) applyGlobeColors();
+    // vars (and the transitions on them, see the stylesheet above) still
+    // take effect on their own in that case, nothing more to do.
+    if (!globe) return;
+
+    colors = readColors();
+    // Polygon and arc colours already animate smoothly on their own
+    // (polygonsTransitionDuration / arcsTransitionDuration below) — only
+    // the globe's flat background/ocean/atmosphere colours need a hand-
+    // rolled fade, since those are one-shot property writes with no built-
+    // in transition. Without it, flicking the toggle back and forth fast
+    // flashes the whole screen between near-black and near-white on every
+    // click.
+    crossfadeGlobeColors(colors);
+    applyPolygonStyle();
+    if (panelState && panelState.status === 'ready') {
+      updateArcs(panelState.feature, currentPanelYearData(), panelDirection === 'export');
+    }
   }
 
   toggleBtn.addEventListener('click', () => {
@@ -637,13 +691,29 @@
   // cursor is known to have moved away from this point.
   let pointerAtFlight = null;
 
-  // What's currently "lit up" — the mouse wins whenever it's over a
-  // country; otherwise it falls back to the search selection. Hovering a
-  // different country than the selected one un-highlights the selected one
-  // in favour of whatever's under the cursor; moving off it again brings
-  // the selection's highlight back.
+  // What's currently "lit up". Once a country is selected, hovering never
+  // overrides it — onPolygonHover below refuses to update `hovered` at all
+  // while something's selected, so this only ever returns something other
+  // than `selected` in the no-selection state where hover is live.
   function activeFeature() {
     return hovered || selected;
+  }
+
+  // Countries among the selected one's current top-8 partners (whichever
+  // direction/year the panel is showing right now) — lit a lighter tint of
+  // the same hue as the selection highlight. Empty whenever nothing's
+  // selected or its data isn't loaded.
+  function partnerFeatures() {
+    const set = new Set();
+    if (!panelState || panelState.status !== 'ready') return set;
+    const yearData = currentPanelYearData();
+    if (!yearData) return set;
+    const partners = panelDirection === 'export' ? yearData.top_export_partners : yearData.top_import_partners;
+    partners.forEach(p => {
+      const f = iso3ToFeature.get(p.iso3);
+      if (f) set.add(f);
+    });
+    return set;
   }
 
   // The label follows the same priority.
@@ -663,26 +733,80 @@
   // only recomputes colours when the accessor is re-declared.
   function applyPolygonStyle() {
     const active = activeFeature();
+    const partners = partnerFeatures();
     globe
       .polygonAltitude(d => (d === active ? 0.012 : 0.006))
-      .polygonCapColor(d => (d === active ? colors.landHover : colors.land))
+      .polygonCapColor(d => {
+        if (d === active) return colors.landHover;
+        if (partners.has(d)) return colors.landPartner;
+        return colors.land;
+      })
       .polygonStrokeColor(d => (d === active ? colors.borderHover : colors.border));
   }
 
-  // Re-reads the CSS custom properties and pushes them into the globe.
-  // Called once at startup and again every time the theme toggle is used.
+  // Pushes background/ocean/atmosphere colours straight onto the globe —
+  // no transition of its own, unlike the CSS-driven chrome. Used both to
+  // set them outright (below) and, one interpolated step at a time, by
+  // crossfadeGlobeColors() further down.
+  function paintGlobeColors(c) {
+    globe.backgroundColor(c.bg).atmosphereColor(c.atmosphere);
+    globe.globeMaterial().color.set(c.ocean);
+  }
+
+  // Reads the CSS custom properties and pushes them into the globe outright
+  // (no fade) — only ever called once, at startup, before there's anything
+  // on screen yet to flash. The theme toggle goes through crossfadeGlobeColors()
+  // instead; see setTheme() above.
   function applyGlobeColors() {
     colors = readColors();
-    globe
-      .backgroundColor(colors.bg)
-      .atmosphereColor(colors.atmosphere);
-    globe.globeMaterial().color.set(colors.ocean);
+    paintGlobeColors(colors);
+    liveGlobeColors = {
+      bg: parseColor(colors.bg),
+      ocean: parseColor(colors.ocean),
+      atmosphere: parseColor(colors.atmosphere),
+    };
     applyPolygonStyle();
     // The arcs' colour comes from these same CSS vars — repaint them too
     // so flipping the theme mid-panel doesn't leave stale-coloured arcs.
     if (panelState && panelState.status === 'ready') {
       updateArcs(panelState.feature, currentPanelYearData(), panelDirection === 'export');
     }
+  }
+
+  // The globe's background/ocean/atmosphere colours (unlike the CSS chrome)
+  // are one-shot property writes with no transition of their own — this
+  // fades them by hand over GLOBE_COLOR_FADE_MS. `liveGlobeColors` tracks
+  // the actual colour currently on screen (not just the theme's resolved
+  // target), so a second toggle mid-fade continues smoothly from wherever
+  // the screen currently is instead of jumping back to the last target.
+  let liveGlobeColors = null;
+  let globeColorFadeRAF = null;
+  const GLOBE_COLOR_FADE_MS = 320;
+
+  function crossfadeGlobeColors(toColorsCss) {
+    const target = {
+      bg: parseColor(toColorsCss.bg),
+      ocean: parseColor(toColorsCss.ocean),
+      atmosphere: parseColor(toColorsCss.atmosphere),
+    };
+    const from = liveGlobeColors || target;
+    if (globeColorFadeRAF) cancelAnimationFrame(globeColorFadeRAF);
+    const start = performance.now();
+
+    (function step(now) {
+      const t = Math.min(1, (now - start) / GLOBE_COLOR_FADE_MS);
+      liveGlobeColors = {
+        bg: mixColor(from.bg, target.bg, t),
+        ocean: mixColor(from.ocean, target.ocean, t),
+        atmosphere: mixColor(from.atmosphere, target.atmosphere, t),
+      };
+      paintGlobeColors({
+        bg: colorToCss(liveGlobeColors.bg),
+        ocean: colorToCss(liveGlobeColors.ocean),
+        atmosphere: colorToCss(liveGlobeColors.atmosphere),
+      });
+      globeColorFadeRAF = t < 1 ? requestAnimationFrame(step) : null;
+    })(start);
   }
 
   // ---------------------------------------------------------------
@@ -992,6 +1116,24 @@
     searchInput.value = '';
   }
 
+  // Great-circle angular distance (radians) between two lat/lng points —
+  // used below to scale each arc's altitude to its actual length. three-
+  // globe builds an arc as a cubic Bezier between the two points in 3D
+  // space, and only lifts its midpoint by the altitude you give it; a
+  // fixed altitude that ignores how far apart the endpoints are works fine
+  // for a short hop, but for a long, close-to-antipodal one (Brazil to
+  // China) the same small lift isn't enough to keep that Bezier curve's
+  // midpoint above the sphere — it sags back down through the globe
+  // instead of arching over it.
+  function geoDistanceRadians(lat1, lng1, lat2, lng2) {
+    const toRad = x => x * Math.PI / 180;
+    const phi1 = toRad(lat1), phi2 = toRad(lat2);
+    const dPhi = toRad(lat2 - lat1);
+    const dLambda = toRad(lng2 - lng1);
+    const a = Math.sin(dPhi / 2) ** 2 + Math.cos(phi1) * Math.cos(phi2) * Math.sin(dLambda / 2) ** 2;
+    return 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  }
+
   // Arcs mirror whichever direction/year the panel is currently showing.
   // Partners with no globe polygon (Hong Kong, Macao, ...) are silently
   // skipped — there's no centroid to draw an endpoint at.
@@ -1002,12 +1144,19 @@
     const partners = isExport ? yearData.top_export_partners : yearData.top_import_partners;
     const arcs = partners
       .map(p => {
-        const dest = centroidByIso3.get(p.iso3);
-        return dest ? {
-          startLat: origin.centerLat, startLng: origin.centerLng,
-          endLat: dest.centerLat, endLng: dest.centerLng,
+        const partner = centroidByIso3.get(p.iso3);
+        if (!partner) return null;
+        // Exports flow out from the selected country to each partner;
+        // imports flow the other way, from each partner into it — the arc's
+        // start/end order is what the dash animation reads as direction.
+        const from = isExport ? origin : partner;
+        const to = isExport ? partner : origin;
+        return {
+          startLat: from.centerLat, startLng: from.centerLng,
+          endLat: to.centerLat, endLng: to.centerLng,
           share: p.share,
-        } : null;
+          dist: geoDistanceRadians(from.centerLat, from.centerLng, to.centerLat, to.centerLng),
+        };
       })
       .filter(Boolean);
 
@@ -1015,11 +1164,19 @@
     globe
       .arcsData(arcs)
       .arcColor(() => arcColor)
-      // Bigger partners arc a little higher and thicker so the biggest
-      // trade relationships read as visually dominant, not just first-
-      // in-list.
-      .arcAltitude(d => 0.15 + d.share * 0.35)
-      .arcStroke(d => 0.3 + d.share * 2.2)
+      // Altitude still scales with the arc's own great-circle distance
+      // first, so a long arc always clears the globe (see geoDistanceRadians
+      // above) — 0.15 is a trimmed-down coefficient, well under three-
+      // globe's own auto-scale default of 0.25 (distance/2 * 0.5) but still
+      // comfortably clear of the ~0.095-equivalent that let arcs sag through
+      // the globe before this was distance-aware at all. Share only nudges
+      // altitude a little on top of that; it does most of its work on
+      // thickness instead (below), which has no clearance to worry about
+      // and can afford a much more pronounced spread between a country's
+      // biggest and smallest partners. A small floor keeps very short hops
+      // between neighbors from going flat.
+      .arcAltitude(d => Math.max(0.035, d.dist * (0.15 + d.share * 0.12)))
+      .arcStroke(d => 0.22 + d.share * 4.5)
       .arcDashLength(0.4)
       .arcDashGap(0.2)
       .arcDashAnimateTime(4000)
@@ -1029,6 +1186,14 @@
   function renderPanelContent() {
     if (!panelState) { panelEl.innerHTML = ''; return; }
     const { feature, status } = panelState;
+
+    // Partner highlighting depends on panelState/panelDirection/panelYear,
+    // all of which are already current by the time this runs (selection,
+    // direction toggle, and year toggle all call renderPanelContent()) —
+    // re-applied here so it stays in sync with whichever partners are
+    // about to be drawn as arcs below, in every status branch (a country
+    // with no data should clear any previous country's partner tint too).
+    applyPolygonStyle();
     const header = `
       <div class="panel-header">
         <div class="panel-title">${flagEmoji(feature)} ${escapeHtml(feature.properties.ADMIN)}</div>
@@ -1204,6 +1369,12 @@
 
         // Fires whenever the mouse moves onto or off a country.
         .onPolygonHover(feature => {
+          // Hover only lights things up (and updates the name label) when
+          // nothing's selected. With a country selected, only a click
+          // changes what's shown — merely passing the cursor over another
+          // country must leave both the highlight and the label alone.
+          if (selected) return;
+
           // Ignore anything that isn't a genuine hover — see
           // pointerAtFlight above.
           if (pointerAtFlight && lastPointer &&
