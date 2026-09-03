@@ -88,7 +88,7 @@
      crossfadeThemeColors() below. #trade-panel gets the same treatment
      folded into its own transition list further down, since a second rule
      here would just lose to it on cascade order. */
-  html, body, #readout, #theme-toggle, #country-search,
+  html, body, #readout, #theme-toggle, #stroke-mode-toggle, #country-search,
   #search-results-wrap, .panel-close {
     transition: background-color 320ms ease, border-color 320ms ease, color 320ms ease;
   }
@@ -164,6 +164,30 @@
     -webkit-tap-highlight-color: transparent;
   }
   #theme-toggle:focus-visible {
+    outline: 2px solid var(--border-hover);
+    outline-offset: 2px;
+  }
+
+  /* Arc-thickness mode switch, stacked under the theme toggle. Text-based
+     rather than an icon — "which trade direction is thicker and why" isn't
+     something a single glyph reads as clearly as the sun/moon does. */
+  #stroke-mode-toggle {
+    position: fixed;
+    top: 4.75rem;
+    right: 1.5rem;
+    padding: .5rem .9rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--hint);
+    font: inherit;
+    font-size: .78rem;
+    letter-spacing: .01em;
+    white-space: nowrap;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #stroke-mode-toggle:focus-visible {
     outline: 2px solid var(--border-hover);
     outline-offset: 2px;
   }
@@ -474,6 +498,7 @@
 </div>
 
 <button id="theme-toggle" type="button"></button>
+<button id="stroke-mode-toggle" type="button"></button>
 
 <!-- Populated entirely by renderPanelContent() in the script below —
      see the "Trade panel" section there for the state machine
@@ -577,6 +602,42 @@
   toggleBtn.addEventListener('click', () => {
     const current = document.documentElement.getAttribute('data-theme');
     setTheme(current === 'dark' ? 'light' : 'dark');
+  });
+
+  // ---------------------------------------------------------------
+  // Arc thickness mode. "share" (default) sizes each partner's line by its
+  // share of the *selected* country's own trade — useful for seeing a
+  // country's own reality (e.g. North Korea's near-total dependence on
+  // China draws one dominant line). "value" instead sizes every line by
+  // its actual USD value on a shared, dataset-wide log scale (see
+  // valueStrokeWidth() near updateArcs) — useful for comparing countries
+  // against each other, so a country with several similarly-large partners
+  // (Chad, with no single dominant one) doesn't draw several thick lines
+  // that look bigger than they actually are next to a country trading
+  // real giants. A saved choice wins, default share.
+  // ---------------------------------------------------------------
+  let strokeMode = 'share';
+  try {
+    const savedStrokeMode = localStorage.getItem('trade-globe-stroke-mode');
+    if (savedStrokeMode === 'share' || savedStrokeMode === 'value') strokeMode = savedStrokeMode;
+  } catch (e) {}
+
+  const strokeModeBtn = document.getElementById('stroke-mode-toggle');
+  function updateStrokeModeButton() {
+    strokeModeBtn.textContent = strokeMode === 'value' ? 'Lines: value' : 'Lines: share';
+    strokeModeBtn.setAttribute('aria-label', strokeMode === 'value'
+      ? 'Arc thickness shows absolute trade value — click to show each partner’s share instead'
+      : 'Arc thickness shows each partner’s share of trade — click to show absolute value instead');
+  }
+  updateStrokeModeButton();
+
+  strokeModeBtn.addEventListener('click', () => {
+    strokeMode = strokeMode === 'value' ? 'share' : 'value';
+    try { localStorage.setItem('trade-globe-stroke-mode', strokeMode); } catch (e) {}
+    updateStrokeModeButton();
+    if (panelState && panelState.status === 'ready') {
+      updateArcs(panelState.feature, currentPanelYearData(), panelDirection === 'export');
+    }
   });
 
   // Natural Earth's 1:110 million country outlines — heavily simplified,
@@ -1209,6 +1270,33 @@
     return 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   }
 
+  // Fixed bounds for the "value" stroke mode's log scale (see strokeMode
+  // below) — deliberately not the dataset's literal min ($5K) or max
+  // ($566B, USA-China). A first pass bracketed the 1st-99th percentile of
+  // every partner value instead ($100K-$150B), which sounded principled
+  // but was wrong in practice: the *median* value among a country's top-8
+  // partners is already ~$540M, which landed nearly two-thirds of the way
+  // up that scale — so Kiribati's few-million-dollar partners still read
+  // as conspicuously thick, and every giant economy's top few partners
+  // (all comfortably past $150B) saturated at the same max thickness,
+  // erasing exactly the "China trades a lot more than Brazil" contrast
+  // this mode exists to show. $10M-$600B (checked against the same build)
+  // instead puts that ~$540M median at a modest ~40% up the scale and
+  // leaves headroom above the real max, so genuine giants still separate
+  // from each other instead of all pegging together. Revisit if a much
+  // wider span of years or countries shifts that distribution.
+  const VALUE_STROKE_MIN_USD = 1e7;
+  const VALUE_STROKE_MAX_USD = 6e11;
+
+  // Same visual range as the "share" formula below (0.22 to 0.22 + 4.5)
+  // so switching modes doesn't also jump the overall scale of every line
+  // on screen, just what each one's thickness is driven by.
+  function valueStrokeWidth(usd) {
+    const clamped = Math.min(VALUE_STROKE_MAX_USD, Math.max(VALUE_STROKE_MIN_USD, usd));
+    const t = Math.log(clamped / VALUE_STROKE_MIN_USD) / Math.log(VALUE_STROKE_MAX_USD / VALUE_STROKE_MIN_USD);
+    return 0.22 + t * 4.5;
+  }
+
   // Arcs mirror whichever direction/year the panel is currently showing.
   // Partners with no globe polygon (Hong Kong, Macao, ...) are silently
   // skipped — there's no centroid to draw an endpoint at.
@@ -1230,6 +1318,7 @@
           startLat: from.centerLat, startLng: from.centerLng,
           endLat: to.centerLat, endLng: to.centerLng,
           share: p.share,
+          value: p.value_usd,
           dist: geoDistanceRadians(from.centerLat, from.centerLng, to.centerLat, to.centerLng),
         };
       })
@@ -1255,7 +1344,15 @@
       // spread between a country's biggest and smallest partners. A small
       // floor keeps very short hops between neighbors from going flat.
       .arcAltitude(d => Math.max(0.035, d.dist * (0.19 + d.share * 0.12)))
-      .arcStroke(d => 0.22 + d.share * 4.5)
+      // "share" (default) reads as "how does this partner rank *within
+      // this country's own trade*" — Chad's fairly even split across
+      // several partners draws several similarly-thick lines, North
+      // Korea's near-total dependence on China draws one dominant line and
+      // the rest thin. "value" instead reads as "how big is this trade
+      // relationship in absolute terms, compared to every other pair on
+      // the globe" — see valueStrokeWidth() above. Toggled via
+      // #stroke-mode-toggle; strokeMode further up.
+      .arcStroke(d => strokeMode === 'value' ? valueStrokeWidth(d.value) : 0.22 + d.share * 4.5)
       .arcDashLength(0.4)
       .arcDashGap(0.2)
       .arcDashAnimateTime(4000)
