@@ -83,10 +83,11 @@
      instead of the custom properties above swapping instantly — a hard cut
      between the light and dark palettes across the whole screen reads as a
      strobe if the toggle gets clicked a few times quickly. The globe itself
-     (background/ocean/atmosphere) isn't CSS-driven, so it's cross-faded
-     separately in JS — see crossfadeGlobeColors() below. #trade-panel gets
-     the same treatment folded into its own transition list further down,
-     since a second rule here would just lose to it on cascade order. */
+     (land, borders, ocean, atmosphere, background, arcs) isn't CSS-driven,
+     so it's cross-faded separately in JS, on the same 320ms schedule — see
+     crossfadeThemeColors() below. #trade-panel gets the same treatment
+     folded into its own transition list further down, since a second rule
+     here would just lose to it on cascade order. */
   html, body, #readout, #theme-toggle, #country-search,
   #search-results-wrap, .panel-close {
     transition: background-color 320ms ease, border-color 320ms ease, color 320ms ease;
@@ -565,19 +566,12 @@
     // take effect on their own in that case, nothing more to do.
     if (!globe) return;
 
-    colors = readColors();
-    // Polygon and arc colours already animate smoothly on their own
-    // (polygonsTransitionDuration / arcsTransitionDuration below) — only
-    // the globe's flat background/ocean/atmosphere colours need a hand-
-    // rolled fade, since those are one-shot property writes with no built-
-    // in transition. Without it, flicking the toggle back and forth fast
-    // flashes the whole screen between near-black and near-white on every
-    // click.
-    crossfadeGlobeColors(colors);
-    applyPolygonStyle();
-    if (panelState && panelState.status === 'ready') {
-      updateArcs(panelState.feature, currentPanelYearData(), panelDirection === 'export');
-    }
+    // Everything the globe itself paints with — land, borders, ocean,
+    // atmosphere, background, arcs — is a one-shot property write with no
+    // transition of its own, unlike the CSS-driven chrome. crossfadeThemeColors()
+    // fades all of it by hand, in lockstep, so land doesn't snap to the new
+    // theme instantly while the ocean/background drift in afterwards.
+    crossfadeThemeColors(readColors());
   }
 
   toggleBtn.addEventListener('click', () => {
@@ -747,7 +741,7 @@
   // Pushes background/ocean/atmosphere colours straight onto the globe —
   // no transition of its own, unlike the CSS-driven chrome. Used both to
   // set them outright (below) and, one interpolated step at a time, by
-  // crossfadeGlobeColors() further down.
+  // crossfadeThemeColors() further down.
   function paintGlobeColors(c) {
     globe.backgroundColor(c.bg).atmosphereColor(c.atmosphere);
     globe.globeMaterial().color.set(c.ocean);
@@ -755,16 +749,13 @@
 
   // Reads the CSS custom properties and pushes them into the globe outright
   // (no fade) — only ever called once, at startup, before there's anything
-  // on screen yet to flash. The theme toggle goes through crossfadeGlobeColors()
+  // on screen yet to flash. The theme toggle goes through crossfadeThemeColors()
   // instead; see setTheme() above.
   function applyGlobeColors() {
     colors = readColors();
     paintGlobeColors(colors);
-    liveGlobeColors = {
-      bg: parseColor(colors.bg),
-      ocean: parseColor(colors.ocean),
-      atmosphere: parseColor(colors.atmosphere),
-    };
+    liveColors = {};
+    COLOR_KEYS.forEach(k => { liveColors[k] = parseColor(colors[k]); });
     applyPolygonStyle();
     // The arcs' colour comes from these same CSS vars — repaint them too
     // so flipping the theme mid-panel doesn't leave stale-coloured arcs.
@@ -773,39 +764,77 @@
     }
   }
 
-  // The globe's background/ocean/atmosphere colours (unlike the CSS chrome)
-  // are one-shot property writes with no transition of their own — this
-  // fades them by hand over GLOBE_COLOR_FADE_MS. `liveGlobeColors` tracks
-  // the actual colour currently on screen (not just the theme's resolved
-  // target), so a second toggle mid-fade continues smoothly from wherever
-  // the screen currently is instead of jumping back to the last target.
-  let liveGlobeColors = null;
-  let globeColorFadeRAF = null;
-  const GLOBE_COLOR_FADE_MS = 320;
+  // Every colour token the globe itself paints with — as opposed to the CSS
+  // chrome (panel, search box, toggle...), which fades on its own via the
+  // `transition` rules in the stylesheet above. Listed once so
+  // crossfadeThemeColors() below can fade all of them in one RAF loop
+  // instead of hand-rolling a separate interpolation per field, which is
+  // what let land/border/arc colours snap instantly while only the globe's
+  // own bg/ocean/atmosphere used to fade — the CSS chrome, the globe, and
+  // the land were all changing on different schedules.
+  const COLOR_KEYS = [
+    'bg', 'ocean', 'atmosphere',
+    'land', 'landHover', 'landPartner', 'border', 'borderHover',
+    'exportColor', 'importColor',
+  ];
 
-  function crossfadeGlobeColors(toColorsCss) {
-    const target = {
-      bg: parseColor(toColorsCss.bg),
-      ocean: parseColor(toColorsCss.ocean),
-      atmosphere: parseColor(toColorsCss.atmosphere),
-    };
-    const from = liveGlobeColors || target;
-    if (globeColorFadeRAF) cancelAnimationFrame(globeColorFadeRAF);
+  // These colours (unlike the CSS chrome) are one-shot property writes with
+  // no transition of their own — this fades all of them by hand, in
+  // lockstep, over THEME_FADE_MS, so nothing flips ahead of the rest.
+  // `liveColors` tracks the actual colours currently on screen (not just
+  // the theme's resolved target), so a second toggle mid-fade continues
+  // smoothly from wherever the screen currently is instead of jumping back
+  // to the last target.
+  let liveColors = null;
+  let themeFadeRAF = null;
+  const THEME_FADE_MS = 320;
+
+  // Polygons and arcs also have their own built-in transitions (see
+  // polygonsTransitionDuration/arcsTransitionDuration below) — normally
+  // handy (a country lifting smoothly on hover, an arc easing in on
+  // selection) but actively wrong here: every one of the ~20 accessor
+  // pushes a fade makes across THEME_FADE_MS would queue *through* that
+  // transition too, chasing an already-moving target instead of landing
+  // where it's told, which visibly lags a beat behind and only catches up
+  // once the fade stops calling it. Zeroing both out for the fade's
+  // duration makes every push land immediately, so our own step() below is
+  // the only thing animating anything.
+  const POLYGON_TRANSITION_MS = 180;
+  const ARC_TRANSITION_MS = 300;
+
+  function crossfadeThemeColors(toColorsCss) {
+    const target = {};
+    COLOR_KEYS.forEach(k => { target[k] = parseColor(toColorsCss[k]); });
+    const from = liveColors || target;
+    if (themeFadeRAF) cancelAnimationFrame(themeFadeRAF);
     const start = performance.now();
 
+    globe.polygonsTransitionDuration(0);
+    globe.arcsTransitionDuration(0);
+
     (function step(now) {
-      const t = Math.min(1, (now - start) / GLOBE_COLOR_FADE_MS);
-      liveGlobeColors = {
-        bg: mixColor(from.bg, target.bg, t),
-        ocean: mixColor(from.ocean, target.ocean, t),
-        atmosphere: mixColor(from.atmosphere, target.atmosphere, t),
-      };
-      paintGlobeColors({
-        bg: colorToCss(liveGlobeColors.bg),
-        ocean: colorToCss(liveGlobeColors.ocean),
-        atmosphere: colorToCss(liveGlobeColors.atmosphere),
+      const t = Math.min(1, (now - start) / THEME_FADE_MS);
+      const frame = {};
+      liveColors = {};
+      COLOR_KEYS.forEach(k => {
+        liveColors[k] = mixColor(from[k], target[k], t);
+        frame[k] = colorToCss(liveColors[k]);
       });
-      globeColorFadeRAF = t < 1 ? requestAnimationFrame(step) : null;
+
+      paintGlobeColors(frame);
+      colors = frame;
+      applyPolygonStyle();
+      if (panelState && panelState.status === 'ready') {
+        globe.arcColor(() => (panelDirection === 'export' ? colors.exportColor : colors.importColor));
+      }
+
+      if (t < 1) {
+        themeFadeRAF = requestAnimationFrame(step);
+      } else {
+        themeFadeRAF = null;
+        globe.polygonsTransitionDuration(POLYGON_TRANSITION_MS);
+        globe.arcsTransitionDuration(ARC_TRANSITION_MS);
+      }
     })(start);
   }
 
@@ -968,6 +997,52 @@
 
     const centerLat = (minLat + maxLat) / 2;
     return { centerLat, centerLng, latSpan: maxLat - minLat, lngSpan };
+  }
+
+  // Every polygon in a country's geometry, outer ring only — holes don't
+  // affect which one is biggest, and boundingBox() below doesn't care about
+  // them either. A Polygon has one; a MultiPolygon (France with French
+  // Guiana as a separate landmass, the USA with Alaska, ...) has several.
+  function outerRings(geometry) {
+    return geometry.type === 'Polygon'
+      ? [geometry.coordinates[0]]
+      : geometry.coordinates.map(polygon => polygon[0]);
+  }
+
+  // Planar shoelace area of a ring. Not a true geodesic area, but the rings
+  // being compared are always from the same feature and roughly the same
+  // latitude band, so it's a fine relative measure for picking which one's
+  // biggest — no need for anything fancier just to rank a handful of
+  // polygons against each other.
+  function ringArea(ring) {
+    let sum = 0;
+    for (let i = 0; i < ring.length; i++) {
+      const [x1, y1] = ring[i];
+      const [x2, y2] = ring[(i + 1) % ring.length];
+      sum += x1 * y2 - x2 * y1;
+    }
+    return Math.abs(sum) / 2;
+  }
+
+  // Centre of a country's single biggest landmass, rather than the centre
+  // of its full bounding box across every territory. A MultiPolygon country
+  // with an overseas territory far from the mainland — France, with French
+  // Guiana — gets a bounding box whose centre sits in open ocean between
+  // the two; arcs anchored there start from nowhere. Reuses boundingBox()'s
+  // own antimeridian handling by feeding it a synthetic single-polygon
+  // feature. Used only for arc endpoints (centroidByIso3 below) — the
+  // camera-framing boundingBox() calls elsewhere are deliberately left
+  // alone, since zooming out to fit every territory on screen is still the
+  // wanted behaviour for flyToCountry(); it's only where an arc actually
+  // starts or ends that the overseas territory shouldn't win.
+  function mainLandmassCentroid(feature) {
+    const rings = outerRings(feature.geometry);
+    let biggest = rings[0], biggestArea = ringArea(biggest);
+    for (const ring of rings.slice(1)) {
+      const area = ringArea(ring);
+      if (area > biggestArea) { biggest = ring; biggestArea = area; }
+    }
+    return boundingBox({ geometry: { type: 'Polygon', coordinates: [biggest] } });
   }
 
   // Bigger countries get a farther camera, smaller ones a closer one, so
@@ -1166,21 +1241,25 @@
       .arcColor(() => arcColor)
       // Altitude still scales with the arc's own great-circle distance
       // first, so a long arc always clears the globe (see geoDistanceRadians
-      // above) — 0.15 is a trimmed-down coefficient, well under three-
+      // above) — 0.19 is a trimmed-down coefficient, well under three-
       // globe's own auto-scale default of 0.25 (distance/2 * 0.5) but still
       // comfortably clear of the ~0.095-equivalent that let arcs sag through
-      // the globe before this was distance-aware at all. Share only nudges
-      // altitude a little on top of that; it does most of its work on
-      // thickness instead (below), which has no clearance to worry about
-      // and can afford a much more pronounced spread between a country's
-      // biggest and smallest partners. A small floor keeps very short hops
-      // between neighbors from going flat.
-      .arcAltitude(d => Math.max(0.035, d.dist * (0.15 + d.share * 0.12)))
+      // the globe before this was distance-aware at all. Because it
+      // multiplies distance rather than adding a flat amount, nudging it up
+      // (was 0.15) raises long arcs — the ones close enough to antipodal to
+      // still graze land past their midpoint, e.g. Brazil→Singapore — by a
+      // lot more in absolute terms than it raises short ones, which barely
+      // move. Share only nudges altitude a little on top of that; it does
+      // most of its work on thickness instead (below), which has no
+      // clearance to worry about and can afford a much more pronounced
+      // spread between a country's biggest and smallest partners. A small
+      // floor keeps very short hops between neighbors from going flat.
+      .arcAltitude(d => Math.max(0.035, d.dist * (0.19 + d.share * 0.12)))
       .arcStroke(d => 0.22 + d.share * 4.5)
       .arcDashLength(0.4)
       .arcDashGap(0.2)
       .arcDashAnimateTime(4000)
-      .arcsTransitionDuration(300);
+      .arcsTransitionDuration(ARC_TRANSITION_MS);
   }
 
   function renderPanelContent() {
@@ -1339,13 +1418,14 @@
 
       // Lookups the trade panel needs: a partner's ISO3 (from the BACI
       // JSON) back to its Natural Earth feature, for its flag and — via
-      // boundingBox() — a centroid to anchor an arc endpoint at. Partners
-      // with no globe polygon at all (Hong Kong, Macao, ...) simply won't
-      // have an entry here; callers skip those rather than guessing.
+      // mainLandmassCentroid() — a centroid to anchor an arc endpoint at.
+      // Partners with no globe polygon at all (Hong Kong, Macao, ...)
+      // simply won't have an entry here; callers skip those rather than
+      // guessing.
       countries.forEach(f => {
         const code = featureCode(f);
         iso3ToFeature.set(code, f);
-        const { centerLat, centerLng } = boundingBox(f);
+        const { centerLat, centerLng } = mainLandmassCentroid(f);
         centroidByIso3.set(code, { centerLat, centerLng });
       });
 
@@ -1365,7 +1445,7 @@
         // Each country becomes a flat shape sitting on the sphere.
         .polygonsData(countries)
         .polygonSideColor(() => 'rgba(0, 0, 0, 0)')
-        .polygonsTransitionDuration(180)
+        .polygonsTransitionDuration(POLYGON_TRANSITION_MS)
 
         // Fires whenever the mouse moves onto or off a country.
         .onPolygonHover(feature => {
