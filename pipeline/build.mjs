@@ -125,16 +125,6 @@ const TAIWAN_CODE = '490';
 const TAIWAN_DATA_NOTE =
   "Taiwan does not report trade directly to UN Comtrade (it isn't a UN member); BACI records its trade under \"Other Asia, nes,\" reconstructed from partner countries' mirror reporting. Figures may differ from Taiwan's own official statistics.";
 
-// Cuts a label to at most `max` chars without severing a word mid-letter
-// (the no-colon fallback in loadHs4Labels() can otherwise land on a long
-// description like "...similar residues" and chop it to "...similar resid").
-function truncateAtWord(s, max) {
-  if (s.length <= max) return s;
-  const cut = s.slice(0, max);
-  const lastSpace = cut.lastIndexOf(' ');
-  return (lastSpace > max * 0.6 ? cut.slice(0, lastSpace) : cut) + '…';
-}
-
 async function loadCountryMap() {
   const map = new Map();       // numeric code (string) -> {name, iso2, iso3}
   const excluded = [];         // aggregate/unallocated entities, kept for meta.json
@@ -178,16 +168,49 @@ async function loadHs2Labels() {
 // first colon is a decent proxy for the heading's own name. Falls back to
 // the full description (trimmed) for the minority of headings that don't
 // split that way (e.g. "840110,Nuclear reactors").
+//
+// That proxy isn't unique, though: ~500 of the 1,230 HS4 headings share
+// their colon-prefix with at least one other heading (e.g. HS4 0302/0304/
+// 0305 — fresh fish, fish fillets, and cured fish — all reduce to plain
+// "Fish"), which shows up as visibly identical chips in the RCA callout
+// when two of a country's top entries collide. Any heading whose naive
+// label isn't unique gets a qualifier appended from the first clause after
+// its own colon (e.g. "Fish, fresh or chilled" vs "Fish, livers"),
+// resolving the visible duplication even though — same caveat as the
+// no-colon fallback above — that clause comes from just the first HS6
+// seen, not necessarily the heading's most representative one.
 async function loadHs4Labels() {
-  const map = new Map(); // '7202' -> 'Ferro-alloys'
+  const firstDescription = new Map(); // '7202' -> first HS6 description seen
   await forEachLine(path.join(RAW_DIR, 'product_codes_HS22_V202601.csv'), line => {
     const [code, description] = parseCsvLine(line);
     const hs4 = code.slice(0, 4);
-    if (map.has(hs4)) return; // first HS6 seen per heading wins (file is in ascending code order)
-    const colon = description.indexOf(':');
-    const label = (colon === -1 ? description : description.slice(0, colon)).trim();
-    map.set(hs4, truncateAtWord(label, 48));
+    if (firstDescription.has(hs4)) return; // first HS6 seen per heading wins (file is in ascending code order)
+    firstDescription.set(hs4, description);
   });
+
+  const prefixOf = description => {
+    const colon = description.indexOf(':');
+    return (colon === -1 ? description : description.slice(0, colon)).trim();
+  };
+  const prefixCounts = new Map();
+  for (const description of firstDescription.values()) {
+    const prefix = prefixOf(description);
+    prefixCounts.set(prefix, (prefixCounts.get(prefix) || 0) + 1);
+  }
+
+  const map = new Map(); // '7202' -> 'Ferro-alloys'
+  for (const [hs4, description] of firstDescription) {
+    const prefix = prefixOf(description);
+    let label = prefix;
+    if (prefixCounts.get(prefix) > 1) {
+      const colon = description.indexOf(':');
+      const rest = colon === -1 ? '' : description.slice(colon + 1).trim();
+      const qualifierEnd = rest.search(/[,;(]/);
+      const qualifier = (qualifierEnd === -1 ? rest : rest.slice(0, qualifierEnd)).trim();
+      if (qualifier) label = `${prefix}, ${qualifier}`;
+    }
+    map.set(hs4, label);
+  }
   return map;
 }
 
@@ -210,7 +233,9 @@ async function aggregateYear(file, countryMap) {
   const prodHS2Export = new Map();   // "i|hs2" -> value
   const prodHS2Import = new Map();   // "j|hs2" -> value
   const prodHS4Export = new Map();   // "i|hs4" -> value
-  const worldHS4 = new Map();        // hs4 -> value (world exports)
+  const prodHS4Import = new Map();   // "j|hs4" -> value
+  const worldHS4Export = new Map();  // hs4 -> value (world exports)
+  const worldHS4Import = new Map();  // hs4 -> value (world imports)
   let worldExports = 0;
   let worldImports = 0;
 
@@ -241,12 +266,14 @@ async function aggregateYear(file, countryMap) {
       add(exportTotal, i, v);
       add(prodHS2Export, `${i}|${hs2}`, v);
       add(prodHS4Export, `${i}|${hs4}`, v);
-      add(worldHS4, hs4, v);
+      add(worldHS4Export, hs4, v);
       worldExports += v;
     }
     if (jValid) {
       add(importTotal, j, v);
       add(prodHS2Import, `${j}|${hs2}`, v);
+      add(prodHS4Import, `${j}|${hs4}`, v);
+      add(worldHS4Import, hs4, v);
       worldImports += v;
     }
     if (iValid && jValid) {
@@ -254,7 +281,7 @@ async function aggregateYear(file, countryMap) {
     }
   });
 
-  return { exportTotal, importTotal, partner, prodHS2Export, prodHS2Import, prodHS4Export, worldHS4, worldExports, worldImports };
+  return { exportTotal, importTotal, partner, prodHS2Export, prodHS2Import, prodHS4Export, prodHS4Import, worldHS4Export, worldHS4Import, worldExports, worldImports };
 }
 
 // ---------------------------------------------------------------------
@@ -262,7 +289,7 @@ async function aggregateYear(file, countryMap) {
 // actually renders. Pure computation, no I/O.
 // ---------------------------------------------------------------------
 function computeYear(provisional, agg, countryMap, hs2Labels, hs4Labels) {
-  const { exportTotal, importTotal, partner, prodHS2Export, prodHS2Import, prodHS4Export, worldHS4, worldExports, worldImports } = agg;
+  const { exportTotal, importTotal, partner, prodHS2Export, prodHS2Import, prodHS4Export, prodHS4Import, worldHS4Export, worldHS4Import, worldExports, worldImports } = agg;
 
   // World rank: every country with any exports/imports that year, sorted desc.
   const rankOf = entries => {
@@ -326,6 +353,7 @@ function computeYear(provisional, agg, countryMap, hs2Labels, hs4Labels) {
   const exportProductsByCountry = groupByCountry(prodHS2Export);
   const importProductsByCountry = groupByCountry(prodHS2Import);
   const hs4ExportByCountry = groupByCountry(prodHS4Export);
+  const hs4ImportByCountry = groupByCountry(prodHS4Import);
 
   const toUsd = v => Math.round(v * 1000); // BACI values are in thousand USD
 
@@ -368,13 +396,16 @@ function computeYear(provisional, agg, countryMap, hs2Labels, hs4Labels) {
     const importProducts = (importProductsByCountry.get(code) || []).slice(0, TOP_PRODUCTS).map(productEntry(imports));
 
     // Revealed comparative advantage, HS4 grain, noise-floored (see
-    // RCA_ABS_FLOOR_USD / RCA_REL_FLOOR above).
-    const floor = Math.max(RCA_ABS_FLOOR_USD / 1000, exports * RCA_REL_FLOOR); // kUSD units
-    const specializesIn = (hs4ExportByCountry.get(code) || [])
+    // RCA_ABS_FLOOR_USD / RCA_REL_FLOOR above). Same formula on the import
+    // side: which products a country pulls in at a far higher share of its
+    // own imports than that product's share of world imports.
+    const exportFloor = Math.max(RCA_ABS_FLOOR_USD / 1000, exports * RCA_REL_FLOOR); // kUSD units
+    const importFloor = Math.max(RCA_ABS_FLOOR_USD / 1000, imports * RCA_REL_FLOOR);
+    const rcaList = (byCountry, total, world, worldTotal, floor) => (byCountry.get(code) || [])
       .filter(e => e.value >= floor)
       .map(e => {
-        const countryShare = exports ? e.value / exports : 0;
-        const worldShare = worldExports ? (worldHS4.get(e.bucket) || 0) / worldExports : 0;
+        const countryShare = total ? e.value / total : 0;
+        const worldShare = worldTotal ? (world.get(e.bucket) || 0) / worldTotal : 0;
         return {
           hs4: e.bucket,
           label: hs4Labels.get(e.bucket) || e.bucket,
@@ -385,6 +416,8 @@ function computeYear(provisional, agg, countryMap, hs2Labels, hs4Labels) {
       .sort((a, b) => b.rca - a.rca)
       .slice(0, TOP_RCA)
       .map(e => ({ ...e, rca: Math.round(e.rca * 100) / 100 }));
+    const specializesIn = rcaList(hs4ExportByCountry, exports, worldHS4Export, worldExports, exportFloor);
+    const distinctiveImports = rcaList(hs4ImportByCountry, imports, worldHS4Import, worldImports, importFloor);
 
     result.set(info.iso3, {
       name: info.name,
@@ -403,6 +436,7 @@ function computeYear(provisional, agg, countryMap, hs2Labels, hs4Labels) {
         top_export_products: exportProducts,
         top_import_products: importProducts,
         specializes_in: specializesIn,
+        distinctive_imports: distinctiveImports,
         concentration: { export_partner_top3_share: top3ExportShare, import_partner_top3_share: top3ImportShare },
       },
     });
