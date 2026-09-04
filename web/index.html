@@ -389,7 +389,11 @@
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
   }
-  .panel-years button.active { background: var(--land-hover); color: var(--text); }
+  /* Neutral on purpose: the year tabs pick a time period, not a trade
+     direction, so they shouldn't borrow --land-hover (teal, meant for the
+     globe) or lean toward either --export-color/--import-color. Tinting
+     off --text keeps it theme-correct without a hue bias. */
+  .panel-years button.active { background: color-mix(in srgb, var(--text) 14%, transparent); color: var(--text); }
   .panel-direction button.active.export { background: var(--export-color); color: var(--bg); }
   .panel-direction button.active.import { background: var(--import-color); color: var(--bg); }
   .panel-years button:focus-visible, .panel-direction button:focus-visible {
@@ -1195,6 +1199,38 @@
     return f ? flagEmoji(f) : '';
   }
 
+  // One emoji per BACI HS2 chapter, for the "Top exports/imports by
+  // category" rows. Picked by hand (see hs2_labels.csv for the official
+  // titles) — chapters 50-63 (textiles) and 72-83 (base metals) reuse a
+  // few glyphs since there isn't enough emoji vocabulary to keep every
+  // chapter distinct; that's intentional, not a gap.
+  const HS2_EMOJI = {
+    '01': '🐄', '02': '🥩', '03': '🐟', '04': '🥛', '05': '🦴',
+    '06': '🌷', '07': '🥦', '08': '🍎', '09': '☕', '10': '🌾',
+    '11': '🌽', '12': '🌻', '13': '🌳', '14': '🌿', '15': '🫒',
+    '16': '🥫', '17': '🍬', '18': '🍫', '19': '🍞', '20': '🥗',
+    '21': '🍽️', '22': '🍷', '23': '🐖', '24': '🚬', '25': '🪨',
+    '26': '⛏️', '27': '🛢️', '28': '⚗️', '29': '🧪', '30': '💊',
+    '31': '🌱', '32': '🎨', '33': '💄', '34': '🧼', '35': '🧫',
+    '36': '🧨', '37': '📷', '38': '🧴', '39': '🛍️', '40': '🛞',
+    '41': '🐄', '42': '👜', '43': '🦫', '44': '🪵', '45': '🍾',
+    '46': '🧺', '47': '♻️', '48': '📄', '49': '📚', '50': '🧵',
+    '51': '🐑', '52': '🧶', '53': '🎋', '54': '🪡', '55': '🧶',
+    '56': '🪢', '57': '🟫', '58': '🪡', '59': '🧵', '60': '🧶',
+    '61': '👕', '62': '👗', '63': '🧦', '64': '👟', '65': '🧢',
+    '66': '☂️', '67': '🪶', '68': '🧱', '69': '🏺', '70': '🪟',
+    '71': '💎', '72': '⚙️', '73': '🔩', '74': '🟠', '75': '⚪',
+    '76': '🥫', '78': '⚫', '79': '🔘', '80': '🫙', '81': '🔧',
+    '82': '🍴', '83': '🛠️', '84': '⚙️', '85': '🔌', '86': '🚂',
+    '87': '🚗', '88': '✈️', '89': '🚢', '90': '🔬', '91': '⌚',
+    '92': '🎻', '93': '🔫', '94': '🛋️', '95': '🧸', '96': '📦',
+    '97': '🖼️', '99': '❓',
+  };
+
+  function emojiForHs2(hs2) {
+    return HS2_EMOJI[hs2] || '';
+  }
+
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, c => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -1270,7 +1306,7 @@
     return 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   }
 
-  // Fixed bounds for the "value" stroke mode's log scale (see strokeMode
+  // Fixed bounds for the "value" stroke mode's scale (see strokeMode
   // below) — deliberately not the dataset's literal min ($5K) or max
   // ($566B, USA-China). A first pass bracketed the 1st-99th percentile of
   // every partner value instead ($100K-$150B), which sounded principled
@@ -1281,20 +1317,41 @@
   // (all comfortably past $150B) saturated at the same max thickness,
   // erasing exactly the "China trades a lot more than Brazil" contrast
   // this mode exists to show. $10M-$600B (checked against the same build)
-  // instead puts that ~$540M median at a modest ~40% up the scale and
-  // leaves headroom above the real max, so genuine giants still separate
-  // from each other instead of all pegging together. Revisit if a much
-  // wider span of years or countries shifts that distribution.
+  // instead puts that ~$540M median much lower on the scale and leaves
+  // headroom above the real max. Revisit if a much wider span of years or
+  // countries shifts that distribution.
   const VALUE_STROKE_MIN_USD = 1e7;
   const VALUE_STROKE_MAX_USD = 6e11;
 
-  // Same visual range as the "share" formula below (0.22 to 0.22 + 4.5)
-  // so switching modes doesn't also jump the overall scale of every line
-  // on screen, just what each one's thickness is driven by.
+  // Deliberately *not* the same visual range as the "share" formula below
+  // (0.22 to 0.22 + 4.5) anymore — a first pass kept them matched so
+  // switching modes wouldn't jump the overall scale, but that meant
+  // value mode's floor and ceiling were borrowed from a formula with a
+  // totally different job (share is already 0-1, nothing to compress).
+  // 0.08-8.08 gives value mode its own, wider range: a lower floor so a
+  // country's negligible partners (North Korea's ~$2M non-China imports)
+  // read as closer to invisible instead of merely thin, and a higher
+  // ceiling so a true giant (China-USA, $455B) reads as genuinely thick
+  // rather than "a bit thicker than everything else."
+  //
+  // Normalizes by value^0.7, not sqrt (value^0.5) or log. Log was the
+  // first pass — the natural choice for a range spanning five orders of
+  // magnitude — but it compresses *ratios* so hard that real, meaningful
+  // differences came out looking the same: Canada's USA arc ($400B) and
+  // its UK arc ($40B), a 10x difference in value, landed at width 4.56 vs
+  // 3.61. sqrt was the second pass and improved on that, but still wasn't
+  // enough — North Korea's imports are ~99% China by value, yet its
+  // China arc and its ~$2M-partner arcs (floor-clamped) landed at 0.45 vs
+  // 0.22, barely different. Pushing the exponent up to 0.7 (checked
+  // against this build) spreads those same comparisons further apart —
+  // roughly 4.8x for Canada's USA vs UK arcs, ~2.7x for North Korea's
+  // China arc vs its floor — without fully undoing the compression a
+  // linear scale would need to fit a $10M relationship and a $455B one
+  // in the same picture at all.
   function valueStrokeWidth(usd) {
     const clamped = Math.min(VALUE_STROKE_MAX_USD, Math.max(VALUE_STROKE_MIN_USD, usd));
-    const t = Math.log(clamped / VALUE_STROKE_MIN_USD) / Math.log(VALUE_STROKE_MAX_USD / VALUE_STROKE_MIN_USD);
-    return 0.22 + t * 4.5;
+    const t = (Math.pow(clamped, 0.7) - Math.pow(VALUE_STROKE_MIN_USD, 0.7)) / (Math.pow(VALUE_STROKE_MAX_USD, 0.7) - Math.pow(VALUE_STROKE_MIN_USD, 0.7));
+    return 0.08 + t * 8;
   }
 
   // Arcs mirror whichever direction/year the panel is currently showing.
@@ -1433,7 +1490,7 @@
     const products = isExport ? y.top_export_products : y.top_import_products;
     const productRows = products.map(p => `
       <div class="panel-row">
-        <div class="rowname"><span>${escapeHtml(p.label)}</span><span class="val">${formatUsd(p.value_usd)}</span></div>
+        <div class="rowname"><span>${emojiForHs2(p.hs2)} ${escapeHtml(p.label)}</span><span class="val">${formatUsd(p.value_usd)}</span></div>
         <div class="bar-track"><div class="bar-fill" style="width:${(p.share * 100).toFixed(1)}%;background:${barColor}"></div></div>
       </div>`).join('');
 
