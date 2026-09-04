@@ -88,7 +88,7 @@
      crossfadeThemeColors() below. #trade-panel gets the same treatment
      folded into its own transition list further down, since a second rule
      here would just lose to it on cascade order. */
-  html, body, #readout, #theme-toggle, #stroke-mode-toggle, #country-search,
+  html, body, #readout, #theme-toggle, #stroke-mode-toggle, #flip-toggle, #country-search,
   #search-results-wrap, .panel-close {
     transition: background-color 320ms ease, border-color 320ms ease, color 320ms ease;
   }
@@ -188,6 +188,29 @@
     -webkit-tap-highlight-color: transparent;
   }
   #stroke-mode-toggle:focus-visible {
+    outline: 2px solid var(--border-hover);
+    outline-offset: 2px;
+  }
+
+  /* Globe-orientation flip, stacked under the arc-thickness toggle — same
+     pill styling, same .5rem gap pattern as the one above it. */
+  #flip-toggle {
+    position: fixed;
+    top: 7.4rem;
+    right: 1.5rem;
+    padding: .5rem .9rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--hint);
+    font: inherit;
+    font-size: .78rem;
+    letter-spacing: .01em;
+    white-space: nowrap;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #flip-toggle:focus-visible {
     outline: 2px solid var(--border-hover);
     outline-offset: 2px;
   }
@@ -503,6 +526,7 @@
 
 <button id="theme-toggle" type="button"></button>
 <button id="stroke-mode-toggle" type="button"></button>
+<button id="flip-toggle" type="button"></button>
 
 <!-- Populated entirely by renderPanelContent() in the script below —
      see the "Trade panel" section there for the state machine
@@ -642,6 +666,81 @@
     if (panelState && panelState.status === 'ready') {
       updateArcs(panelState.feature, currentPanelYearData(), panelDirection === 'export');
     }
+  });
+
+  // ---------------------------------------------------------------
+  // Globe orientation flip. Rotates the Three.js scene globe.gl manages
+  // internally — polygons, arcs, atmosphere, everything three-globe draws
+  // — 180° around its own Z axis, i.e. the axis pointing straight out of
+  // the screen at the default camera position. That's a roll of the
+  // scene, not a re-aim of the camera: the camera itself is never added
+  // to that scene (three.js renders a scene/camera pair, the camera
+  // doesn't have to live inside the graph it's rendering), so OrbitControls
+  // keeps orbiting exactly as before — dragging/auto-rotate/click-to-select
+  // are all untouched, the sphere just comes out the other way up, poles
+  // swapped, like turning a desk globe over in your hands rather than
+  // walking around it.
+  //
+  // globe.gl's returned instance (what `globe` is here) is its own
+  // Kapsule-composed manager object, not itself a Three.js Object3D — it
+  // only *proxies* named accessor methods down to the internal pieces it
+  // manages, so `globe.rotation` doesn't exist (a first pass tried that
+  // and silently did nothing: setting `.z` on `undefined` threw, but only
+  // after `flipped` and the button label had already updated, so the
+  // toggle looked "stuck" rather than erroring visibly). `.scene()` *is*
+  // one of those proxied methods — it returns the actual THREE.Scene
+  // instance, the thing to rotate. A saved choice wins, default not
+  // flipped.
+  // ---------------------------------------------------------------
+  let flipped = false;
+  try {
+    flipped = localStorage.getItem('trade-globe-flipped') === '1';
+  } catch (e) {}
+
+  let flipRAF = null;
+  const FLIP_MS = 900;
+  // Matches crossfadeThemeColors' plain-RAF-loop approach elsewhere in
+  // this file, just easing a single number instead of ten colours.
+  function easeInOutQuad(t) { return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; }
+
+  function setGlobeFlipped(next, animate) {
+    // The globe may not exist yet (still loading country shapes) — once it
+    // does, applyGlobeColors()'s init call below applies whatever `flipped`
+    // ended up as by then, same pattern as setTheme() above.
+    if (!globe) return;
+    if (flipRAF) cancelAnimationFrame(flipRAF);
+    const sceneRotation = globe.scene().rotation;
+    const from = sceneRotation.z;
+    const to = next ? Math.PI : 0;
+    if (!animate) { sceneRotation.z = to; return; }
+    const start = performance.now();
+    (function step(now) {
+      const t = Math.min(1, (now - start) / FLIP_MS);
+      sceneRotation.z = from + (to - from) * easeInOutQuad(t);
+      if (t < 1) flipRAF = requestAnimationFrame(step);
+      else flipRAF = null;
+    })(start);
+  }
+
+  // Static label, deliberately — there's no "right side up" on a globe to
+  // toggle back to, just two equally-valid orientations, so the button
+  // names the action rather than claiming a state. (The aria-label still
+  // varies, since a screen-reader user can't just look at the globe to
+  // tell which orientation is current.)
+  const flipBtn = document.getElementById('flip-toggle');
+  function updateFlipButton() {
+    flipBtn.textContent = 'Flip poles';
+    flipBtn.setAttribute('aria-label', flipped
+      ? 'Poles are flipped — click to flip back'
+      : 'Flip the globe’s poles');
+  }
+  updateFlipButton();
+
+  flipBtn.addEventListener('click', () => {
+    flipped = !flipped;
+    try { localStorage.setItem('trade-globe-flipped', flipped ? '1' : '0'); } catch (e) {}
+    updateFlipButton();
+    setGlobeFlipped(flipped, true);
   });
 
   // Natural Earth's 1:110 million country outlines — heavily simplified,
@@ -1132,7 +1231,17 @@
     pointerAtFlight = lastPointer ? { ...lastPointer } : null;
 
     globe.controls().autoRotate = false;
-    globe.pointOfView({ lat: centerLat, lng: centerLng, altitude }, 1200);
+    // pointOfView() places the camera using three-globe's own internal
+    // lat/lng-to-XYZ math, which knows nothing about the extra 180° Z
+    // rotation the flip toggle applies to globe.scene() — so flying to a
+    // country's real lat/lng while flipped lands the camera on whichever
+    // *other* point used to sit there before the flip. Negating both lat
+    // and lng exactly cancels a 180° Z rotation in that formula (worked
+    // out from three-globe's Polar2Cartesian: rotating (x,y,z) to
+    // (-x,-y,z) is equivalent to lat→-lat, lng→-lng), so this still lands
+    // on the right country however the globe is currently oriented.
+    const target = flipped ? { lat: -centerLat, lng: -centerLng } : { lat: centerLat, lng: centerLng };
+    globe.pointOfView({ ...target, altitude }, 1200);
   }
 
   function selectCountry(feature) {
@@ -1635,6 +1744,11 @@
       // Colours (background, atmosphere, ocean material, land/border) all
       // come from the current theme's CSS custom properties.
       applyGlobeColors();
+
+      // Applies a flip made (or restored from localStorage) before the
+      // globe finished loading — no animation, it should just start in
+      // whichever orientation was already chosen.
+      setGlobeFlipped(flipped, false);
 
       // Sit a little closer than the library default so the globe reads
       // bigger against the larger country label. 0ms = no fly-in animation.
