@@ -697,22 +697,33 @@
     flipped = localStorage.getItem('trade-globe-flipped') === '1';
   } catch (e) {}
 
+  // The actual target angle for globe.scene().rotation.z — deliberately
+  // tracked separately from `flipped`. Toggling back and forth between
+  // z=0 and z=Math.PI would spin forward for one click and backward for
+  // the next, which reads as the globe winding up then unwinding rather
+  // than actually turning over. Instead this only ever *adds* π, so the
+  // raw value climbs 0, π, 2π, 3π, ... — every click spins the same way,
+  // like continuing to turn something over in your hands. Visually
+  // identical to the 0/π version at rest (rotation is mod-2π), just
+  // different in motion.
+  let flipAngle = flipped ? Math.PI : 0;
+
   let flipRAF = null;
   const FLIP_MS = 900;
   // Matches crossfadeThemeColors' plain-RAF-loop approach elsewhere in
   // this file, just easing a single number instead of ten colours.
   function easeInOutQuad(t) { return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; }
 
-  function setGlobeFlipped(next, animate) {
+  function setGlobeFlipped(animate) {
     // The globe may not exist yet (still loading country shapes) — once it
-    // does, applyGlobeColors()'s init call below applies whatever `flipped`
-    // ended up as by then, same pattern as setTheme() above.
+    // does, applyGlobeColors()'s init call below applies whatever
+    // `flipAngle` ended up as by then, same pattern as setTheme() above.
     if (!globe) return;
     if (flipRAF) cancelAnimationFrame(flipRAF);
     const sceneRotation = globe.scene().rotation;
+    if (!animate) { sceneRotation.z = flipAngle; return; }
     const from = sceneRotation.z;
-    const to = next ? Math.PI : 0;
-    if (!animate) { sceneRotation.z = to; return; }
+    const to = flipAngle;
     const start = performance.now();
     (function step(now) {
       const t = Math.min(1, (now - start) / FLIP_MS);
@@ -738,9 +749,10 @@
 
   flipBtn.addEventListener('click', () => {
     flipped = !flipped;
+    flipAngle += Math.PI;
     try { localStorage.setItem('trade-globe-flipped', flipped ? '1' : '0'); } catch (e) {}
     updateFlipButton();
-    setGlobeFlipped(flipped, true);
+    setGlobeFlipped(true);
   });
 
   // Natural Earth's 1:110 million country outlines — heavily simplified,
@@ -1748,7 +1760,7 @@
       // Applies a flip made (or restored from localStorage) before the
       // globe finished loading — no animation, it should just start in
       // whichever orientation was already chosen.
-      setGlobeFlipped(flipped, false);
+      setGlobeFlipped(false);
 
       // Sit a little closer than the library default so the globe reads
       // bigger against the larger country label. 0ms = no fly-in animation.
