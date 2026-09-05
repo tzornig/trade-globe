@@ -797,7 +797,12 @@
   // reasoning later.
   function isIncludedCountry(feature) {
     const p = feature.properties;
-    if (p.ISO_A2 === 'AQ') return false; // Antarctica: huge, no trade data
+    // Antarctica: no trade data (not a trading entity BACI reports), and a
+    // polar-cap geometry every lat/lng-based helper in this file (search,
+    // centroids, arcs) assumes doesn't exist — kept out of the interactive
+    // set here, but still drawn as an inert background shape; see
+    // backgroundFeature near the data-loading code below.
+    if (p.ISO_A2 === 'AQ') return false;
     return p.SOVEREIGNT === p.ADMIN || p.ADMIN === 'Palestine';
   }
 
@@ -1814,6 +1819,35 @@
 
       countries = baseCountriesFixed.concat(smallCountries);
 
+      // Antarctica: drawn so the map doesn't look like it just stops at
+      // -60°, but deliberately kept out of `countries` (search, the
+      // iso3ToFeature/centroidByIso3 lookups below, everything arcs and the
+      // trade panel key off) — it has no BACI trade data at all, and its
+      // geometry (an outer ring that wraps the full 360° of longitude
+      // around a pole) breaks the flat-(lng,lat) assumptions every one of
+      // those lookups makes. Held separately and merged into the globe's
+      // visual polygon layer only, below — `countries` itself never sees it.
+      const backgroundFeature = base.features.find(f => f.properties.ISO_A2 === 'AQ') || null;
+
+      // Natural Earth's Antarctica ring closes across the antimeridian by
+      // dipping down to the pole and back — the raw data (checked directly)
+      // reads [..., [180, -84.71], [180, -90], [-180, -90], [-180, -84.71], ...].
+      // On a flat map that detour hugs the map's bottom edge and is
+      // invisible; longitude is meaningless at the pole though, so once
+      // draped onto an actual sphere it becomes a real, visible zero-area
+      // spike reaching from the coastline in toward the pole (the thin line
+      // cutting across the rendered shape). [180, -84.71] and [-180, -84.71]
+      // are the same physical point — longitude wraps at ±180 — so the two
+      // pole points are pure flat-map bookkeeping with no geographic
+      // content of their own; dropping them collapses the detour to a
+      // normal antimeridian crossing, identical to how every other
+      // longitude-spanning country in this dataset (Russia, Fiji, ...) is
+      // represented, with no change to the actual coastline.
+      if (backgroundFeature) {
+        backgroundFeature.geometry.coordinates = backgroundFeature.geometry.coordinates.map(
+          polygon => polygon.map(ring => ring.filter(([, lat]) => Math.abs(lat + 90) > 1e-9)));
+      }
+
       // Natural Earth's ADMIN field is each country's long-form official
       // name, which for most countries is also the name everyone actually
       // uses ("Norway", "Japan"). A few aren't — displaying "United
@@ -1852,8 +1886,14 @@
         .showAtmosphere(true)
         .atmosphereAltitude(0.16)
 
-        // Each country becomes a flat shape sitting on the sphere.
-        .polygonsData(countries)
+        // Each country becomes a flat shape sitting on the sphere. Antarctica
+        // rides along in this same visual layer (so it drapes/renders
+        // exactly like every other polygon) but isn't part of `countries` —
+        // see backgroundFeature above — and gets excluded from raycasting
+        // just below, so it never surfaces through onPolygonHover/Click at
+        // all; it just sits there coloured like any other unselected
+        // country (see applyPolygonStyle()'s default branch).
+        .polygonsData(backgroundFeature ? countries.concat([backgroundFeature]) : countries)
         .polygonSideColor(() => 'rgba(0, 0, 0, 0)')
         .polygonsTransitionDuration(POLYGON_TRANSITION_MS)
 
@@ -1887,6 +1927,35 @@
           if (!feature) return;
           selectCountry(feature);
         });
+
+      // Excludes Antarctica from raycasting entirely, at the three.js level
+      // — not just "ignore it in the hover/click callbacks above" (which
+      // would still fire onPolygonHover(antarctica) while the mouse is over
+      // it, leaving whatever country was hovered *before* the cursor slid
+      // onto it stuck highlighted, since the raycaster would keep reporting
+      // a hit there instead of the "nothing under the cursor" that clears a
+      // hover). globe.gl/three-globe stash each polygon's rendered
+      // three.js object on the datum itself (the same object identity
+      // passed into .polygonsData()) under `__threeObjPolygon` — confirmed
+      // by reading the actual bundle this page loads, not guessing at an
+      // undocumented API. Overriding `.raycast` to a no-op on it and its
+      // children makes it fully transparent to the pointer: no hover, no
+      // click, no cursor change, while it still renders normally.
+      const excludeAntarcticaFromRaycasting = (framesLeft = 30) => {
+        if (!backgroundFeature) return;
+        if (!backgroundFeature.__threeObjPolygon) {
+          // The mesh may not exist the instant .polygonsData() returns if
+          // three-globe defers entering objects to its own next tick — a
+          // few rAF retries cover that without polling forever if the
+          // property genuinely never appears (a library-version mismatch,
+          // say): in that fallback case Antarctica just stays hoverable,
+          // it doesn't break anything else.
+          if (framesLeft > 0) requestAnimationFrame(() => excludeAntarcticaFromRaycasting(framesLeft - 1));
+          return;
+        }
+        backgroundFeature.__threeObjPolygon.traverse(obj => { obj.raycast = () => {}; });
+      };
+      excludeAntarcticaFromRaycasting();
 
       // Colours (background, atmosphere, ocean material, land/border) all
       // come from the current theme's CSS custom properties.
