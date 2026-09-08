@@ -34,7 +34,7 @@
     --ocean: #0E2A2E;
     --land: rgba(30, 62, 66, 0.85);
     --land-hover: rgba(87, 184, 175, 0.55);
-    --land-partner: rgba(87, 184, 175, 0.42);
+    --land-partner: rgba(87, 184, 175, 0.32);
     --border: rgba(120, 150, 155, 0.45);
     --border-hover: #7FE3D8;
     --text: #E6EDEB;
@@ -55,7 +55,11 @@
     --ocean: #E8E2D5;
     --land: rgba(250, 247, 238, 0.95);
     --land-hover: rgba(20, 112, 106, 0.78);
-    --land-partner: rgba(20, 112, 106, 0.32);
+    /* Light theme's ocean (#E8E2D5) is a light warm beige, close in
+       lightness to a low-alpha wash of this same teal — dark theme's ocean
+       (#0E2A2E, near-black) doesn't have that problem at a much lower
+       alpha, so this needs its own, higher value rather than mirroring it. */
+    --land-partner: rgba(20, 112, 106, 0.4);
     --border: rgba(118, 104, 82, 0.4);
     --border-hover: #0B5D57;
     --text: #241F16;
@@ -428,6 +432,7 @@
     font-size: 2rem;
     font-weight: 700;
     letter-spacing: -.02em;
+    font-style: italic;
   }
   .panel-stat-meta {
     font-size: .76rem;
@@ -610,7 +615,13 @@
     const mix = (a, b) => a + (b - a) * t;
     return { r: mix(from.r, to.r), g: mix(from.g, to.g), b: mix(from.b, to.b), a: mix(from.a, to.a) };
   }
-  const colorToCss = c => `rgba(${c.r}, ${c.g}, ${c.b}, ${c.a})`;
+  // r/g/b rounded to integers — mixColor() interpolates them as floats, but
+  // d3-color (three-globe's own colour parser, used internally for e.g.
+  // polygonCapColor's opacity handling) matches rgba()'s r/g/b components
+  // against an integer-only regex and returns null for anything with a
+  // decimal point, which three-globe then crashes on. Alpha is left as a
+  // float — d3-color's regex accepts decimals there.
+  const colorToCss = c => `rgba(${Math.round(c.r)}, ${Math.round(c.g)}, ${Math.round(c.b)}, ${c.a})`;
 
   const toggleBtn = document.getElementById('theme-toggle');
 
@@ -916,20 +927,173 @@
     nameEl.style.opacity = feature ? '1' : '0';
   }
 
+  // ---------------------------------------------------------------
+  // Arc-impact ripple. While arcs are on screen, whichever country they're
+  // currently landing on — each export partner in export mode, or the
+  // selected country itself in import mode, where every partner's arc
+  // converges — periodically eases a bit more opaque and back, echoing the
+  // arcs' own dash flow rather than sitting static underneath it.
+  //
+  // Not driven by three-globe's actual per-arc dash offset (it isn't
+  // exposed), just derived to land in step with it. These three match the
+  // .arcDashLength/.arcDashGap/.arcDashAnimateTime passed to updateArcs()
+  // below — shared so the two can't quietly drift apart — and describe a
+  // dash pattern that repeats every (length + gap) of the arc's normalized
+  // length (1.0), animated over animateTimeMs:
+  //   ARC_DASH_LENGTH (0.4) + ARC_DASH_GAP (0.2) is one repeat unit, and
+  //   ARC_DASH_ANIMATE_MS (4000ms) is how long the pattern takes to travel
+  //   the arc's full normalized length — so one dash segment's leading edge
+  //   reaches the far end, dwells there for ARC_DASH_LENGTH's own share of
+  //   that time, then clears it as the trailing edge arrives, before the
+  //   gap behind it passes and the next segment's leading edge repeats the
+  //   whole thing — regardless of the arc's actual physical length
+  //   (three-globe animates in that normalized space, not real time-of-
+  //   flight).
+  // ---------------------------------------------------------------
+  const ARC_DASH_LENGTH = 0.4;
+  const ARC_DASH_GAP = 0.2;
+  const ARC_DASH_ANIMATE_MS = 4000;
+
+  let rippleTargets = new Set();
+  let rippleRAF = null;
+  let rippleStartTime = 0;
+  // How long one dash segment actually sits on the target — the ripple
+  // stays lit for exactly this long, so it reads as "that segment arriving"
+  // rather than an arbitrary blink.
+  const RIPPLE_PULSE_MS = ARC_DASH_LENGTH * ARC_DASH_ANIMATE_MS;
+  // The gap behind it, dark, before the next segment's leading edge repeats
+  // the cycle.
+  const RIPPLE_PERIOD_MS = (ARC_DASH_LENGTH + ARC_DASH_GAP) * ARC_DASH_ANIMATE_MS;
+  // Fraction of the landPartner→landHover alpha gap a partner's peak closes
+  // — see capColorFor(). Lower than it sounds: landPartner's own alpha went
+  // up since this was tuned (to read against light theme's pale ocean), so
+  // the same fraction of a now-smaller remaining gap eats further into it
+  // than before — 0.4 restores a clear buffer under landHover in both themes.
+  const PARTNER_RIPPLE_APPROACH = 0.4;
+
+  // 0 at the top and bottom of the lit window, rising and falling smoothly
+  // in between rather than snapping on/off with the segment's own hard
+  // edges — still framed by RIPPLE_PULSE_MS, just eased instead of a flat
+  // plateau, so it reads as a brightening rather than a strobe.
+  function rippleIntensityAt(elapsedMs) {
+    const phase = ((elapsedMs % RIPPLE_PERIOD_MS) + RIPPLE_PERIOD_MS) % RIPPLE_PERIOD_MS;
+    if (phase >= RIPPLE_PULSE_MS) return 0;
+    return Math.sin((phase / RIPPLE_PULSE_MS) * Math.PI);
+  }
+
+  // --land-hover and --land-partner are the same hue at different alpha
+  // (only the opacity differs, not the RGB — see the theme vars above), so
+  // rather than darkening the base colour toward black (read as muddy/
+  // "dirty" rather than lit-up), the ripple just raises its alpha toward
+  // peakAlpha — a partner country easing a bit closer to how opaque the
+  // selected country's own highlight is, not toward a different colour.
+  function rippledColor(liveRgb, intensity, peakAlpha) {
+    if (intensity <= 0) return colorToCss(liveRgb);
+    const a = liveRgb.a + (peakAlpha - liveRgb.a) * intensity;
+    return colorToCss({ r: liveRgb.r, g: liveRgb.g, b: liveRgb.b, a });
+  }
+
+  // Unlike the theme fade's applyPolygonStyle()-per-frame loop (a one-off
+  // ~320ms animation), this one keeps running for as long as a panel stays
+  // open — so it's throttled well below 60fps. The pulse itself is slow
+  // (RIPPLE_PULSE_MS wide, 1600ms), so sampling this coarsely still reads
+  // as smooth.
+  const RIPPLE_SAMPLE_MS = 50;
+  let lastRippleSample = 0;
+
+  function rippleStep(now) {
+    if (now - lastRippleSample >= RIPPLE_SAMPLE_MS) {
+      lastRippleSample = now;
+      applyRippleTick();
+    }
+    rippleRAF = rippleTargets.size ? requestAnimationFrame(rippleStep) : null;
+  }
+
+  // (Re)starts the pulse clock — called every time updateArcs() lands a
+  // fresh set of targets, so the ripple restarts in step with the new arcs
+  // instead of continuing on whatever phase the previous selection left it at.
+  function startRippleLoop(targets) {
+    rippleTargets = targets;
+    if (!targets.size) { stopRippleLoop(); return; }
+    // three-globe eases every polygonCapColor push over POLYGON_TRANSITION_MS
+    // (180ms) by default — exactly the trap crossfadeThemeColors() above
+    // already has to route around: our own rippleIntensityAt() envelope is
+    // already the animation, called every RIPPLE_SAMPLE_MS, so a 180ms tween
+    // chasing each of *those* pushes just perpetually restarts before it
+    // ever lands, smearing the pulse to nothing and — worse — delaying an
+    // actual state change (e.g. the direction toggle's partner tint) behind
+    // whichever half-finished tween the next ripple frame interrupted.
+    // Zeroed for as long as the loop runs; restored in stopRippleLoop().
+    if (rippleRAF === null) globe.polygonsTransitionDuration(0);
+    rippleStartTime = performance.now();
+    lastRippleSample = 0;
+    if (rippleRAF === null) rippleRAF = requestAnimationFrame(rippleStep);
+  }
+
+  function stopRippleLoop() {
+    if (rippleRAF !== null) {
+      cancelAnimationFrame(rippleRAF);
+      rippleRAF = null;
+      globe.polygonsTransitionDuration(POLYGON_TRANSITION_MS);
+    }
+    rippleTargets = new Set();
+  }
+
+  // Clears the arcs and, with them, whatever they were rippling — the one
+  // choke point every "nothing to draw" path (no data, panel closed, no
+  // origin/year yet) routes through, so the ripple never keeps running
+  // over a globe with no arcs left on it.
+  function clearArcsAndRipple() {
+    globe.arcsData([]);
+    stopRippleLoop();
+  }
+
+  // Shared by applyPolygonStyle() (the real thing) and the ripple tick (just
+  // the colour, see below) so the two can't drift out of sync on what a
+  // rippling polygon is supposed to look like.
+  function capColorFor(d, active, partners, rippleIntensity) {
+    if (d === active) {
+      // No brighter tier above landHover to ease toward (it's already the
+      // selection highlight) — peaks at fully opaque instead, the same
+      // colour just momentarily more solid.
+      return rippleTargets.has(d) ? rippledColor(liveColors.landHover, rippleIntensity, 1) : colors.landHover;
+    }
+    if (partners.has(d)) {
+      // Eases toward landHover's alpha but must never actually reach it —
+      // the selected country has to stay the one unambiguous highlight, so
+      // this only closes PARTNER_RIPPLE_APPROACH of the gap, leaving a
+      // buffer of visibly lower opacity at the very peak of the pulse.
+      const peak = liveColors.landPartner.a + (liveColors.landHover.a - liveColors.landPartner.a) * PARTNER_RIPPLE_APPROACH;
+      return rippleTargets.has(d) ? rippledColor(liveColors.landPartner, rippleIntensity, peak) : colors.landPartner;
+    }
+    return colors.land;
+  }
+
   // Re-applies the hover/selection-dependent polygon styling. Called on
-  // hover changes, search selection, and theme changes, since globe.gl
-  // only recomputes colours when the accessor is re-declared.
+  // hover changes, search selection, and theme changes, since globe.gl only
+  // recomputes colours when the accessor is re-declared. Deliberately *not*
+  // called on every ripple frame — see applyRippleTick() below.
   function applyPolygonStyle() {
     const active = activeFeature();
     const partners = partnerFeatures();
+    const rippleIntensity = rippleTargets.size ? rippleIntensityAt(performance.now() - rippleStartTime) : 0;
     globe
       .polygonAltitude(d => (d === active ? 0.012 : 0.006))
-      .polygonCapColor(d => {
-        if (d === active) return colors.landHover;
-        if (partners.has(d)) return colors.landPartner;
-        return colors.land;
-      })
+      .polygonCapColor(d => capColorFor(d, active, partners, rippleIntensity))
       .polygonStrokeColor(d => (d === active ? colors.borderHover : colors.border));
+  }
+
+  // The ripple's own per-tick update — deliberately touches only
+  // polygonCapColor, not polygonAltitude or polygonStrokeColor (neither
+  // ever changes because of the ripple), so a continuous animation that can
+  // run for as long as a panel stays open re-declares the smallest accessor
+  // surface it can, rather than re-walking every polygon on three accessors
+  // 20 times a second for the entire time a country's selected.
+  function applyRippleTick() {
+    const active = activeFeature();
+    const partners = partnerFeatures();
+    const rippleIntensity = rippleIntensityAt(performance.now() - rippleStartTime);
+    globe.polygonCapColor(d => capColorFor(d, active, partners, rippleIntensity));
   }
 
   // Pushes background/ocean/atmosphere colours straight onto the globe —
@@ -1512,7 +1676,7 @@
     panelEl.innerHTML = '';
     selected = null;
     if (globe) {
-      globe.arcsData([]);
+      clearArcsAndRipple();
       applyPolygonStyle();
     }
     updateLabel();
@@ -1590,7 +1754,7 @@
   // skipped — there's no centroid to draw an endpoint at.
   function updateArcs(feature, yearData, isExport) {
     const origin = centroidByIso3.get(featureCode(feature));
-    if (!origin || !yearData) { globe.arcsData([]); return; }
+    if (!origin || !yearData) { clearArcsAndRipple(); return; }
 
     const partners = isExport ? yearData.top_export_partners : yearData.top_import_partners;
     const arcs = partners
@@ -1608,6 +1772,9 @@
           share: p.share,
           value: p.value_usd,
           dist: geoDistanceRadians(from.centerLat, from.centerLng, to.centerLat, to.centerLng),
+          // Where this arc lands — each partner in export mode, the
+          // selected country itself in import mode — feeds the ripple below.
+          targetFeature: isExport ? iso3ToFeature.get(p.iso3) : feature,
         };
       })
       .filter(Boolean);
@@ -1641,10 +1808,15 @@
       // the globe" — see valueStrokeWidth() above. Toggled via
       // #stroke-mode-toggle; strokeMode further up.
       .arcStroke(d => strokeMode === 'value' ? valueStrokeWidth(d.value) : 0.22 + d.share * 4.5)
-      .arcDashLength(0.4)
-      .arcDashGap(0.2)
-      .arcDashAnimateTime(4000)
+      // ARC_DASH_LENGTH/ARC_DASH_GAP/ARC_DASH_ANIMATE_MS — declared with the
+      // ripple constants above, which derive the ripple's own timing from
+      // these same three so the two animations stay in step.
+      .arcDashLength(ARC_DASH_LENGTH)
+      .arcDashGap(ARC_DASH_GAP)
+      .arcDashAnimateTime(ARC_DASH_ANIMATE_MS)
       .arcsTransitionDuration(ARC_TRANSITION_MS);
+
+    startRippleLoop(new Set(arcs.map(d => d.targetFeature).filter(Boolean)));
   }
 
   function renderPanelContent() {
@@ -1666,12 +1838,12 @@
 
     if (status === 'error') {
       panelEl.innerHTML = header + `<div class="panel-empty">Couldn&rsquo;t load trade data &mdash; build/trade-data.js is missing. Run <code>node pipeline/build.mjs</code> and reload.</div>`;
-      globe.arcsData([]);
+      clearArcsAndRipple();
       return;
     }
     if (status === 'empty') {
       panelEl.innerHTML = header + `<div class="panel-empty">No trade data available. BACI (the trade database behind this) doesn&rsquo;t separately report every territory &mdash; this is usually a very small, disputed, or non-UN-member place.</div>`;
-      globe.arcsData([]);
+      clearArcsAndRipple();
       return;
     }
 
