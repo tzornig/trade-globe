@@ -114,7 +114,11 @@
     line-height: 1.4;
   }
   #readout .name {
-    font-size: clamp(2rem, 5vw, 4rem);
+    /* --name-scale is set by fitNameLabel() below — 1 (untouched) for
+       almost every country; only a genuinely long ADMIN string
+       ("Democratic Republic of the Congo"...) pulls it under 1, and only
+       by as much as that name actually needs. */
+    font-size: calc(clamp(2rem, 5vw, 4rem) * var(--name-scale, 1));
     font-weight: 700;
     letter-spacing: -0.03em;
     line-height: 1;
@@ -924,6 +928,33 @@
     return set;
   }
 
+  // Never shrinks a name below this fraction of the CSS clamp()'s own
+  // size — real ADMIN strings top out around "Democratic Republic of the
+  // Congo"/"Lao People's Democratic Republic", nothing so long it should
+  // ever need to go past this to fit.
+  const NAME_MIN_SCALE = 0.55;
+
+  // #readout .name is nowrap by design (see its CSS), so a long enough
+  // ADMIN string just runs past its own font-size instead of wrapping —
+  // fine for "Brazil", not for "Democratic Republic of the Congo". This
+  // measures the name's actual rendered width against the space actually
+  // available and dials --name-scale down only as far as that name needs.
+  //
+  // The trade panel sits fixed at the same top-right position whether or
+  // not it's currently open (opacity/pointer-events hide it, not
+  // display), so its getBoundingClientRect() is always meaningful — using
+  // it unconditionally as the right edge means a name never has to jump
+  // to a smaller size right as the panel slides in over it.
+  function fitNameLabel() {
+    nameEl.style.setProperty('--name-scale', 1);
+    const natural = nameEl.scrollWidth;
+    if (!natural) return;
+    const budget = panelEl.getBoundingClientRect().left - nameEl.getBoundingClientRect().left - 24;
+    if (natural > budget) {
+      nameEl.style.setProperty('--name-scale', Math.max(NAME_MIN_SCALE, budget / natural));
+    }
+  }
+
   // The label follows the same priority.
   function updateLabel() {
     const feature = activeFeature();
@@ -932,6 +963,7 @@
     if (feature) {
       flagEl.textContent = flagEmoji(feature);
       nameTextEl.textContent = feature.properties.ADMIN;
+      fitNameLabel();
     }
     nameEl.style.opacity = feature ? '1' : '0';
   }
@@ -2163,6 +2195,12 @@
       // Keep the canvas matched to the window when it's resized.
       window.addEventListener('resize', () => {
         globe.width(window.innerWidth).height(window.innerHeight);
+        // The name label's fit depends on the viewport-based clamp() and
+        // the panel's own (also viewport-relative) position — re-check it
+        // rather than leaving whatever scale the last resize left behind.
+        // A no-op (natural width 0, returns early) whenever no name is
+        // currently shown.
+        fitNameLabel();
       });
 
       // Only usable once there's something to search through.
