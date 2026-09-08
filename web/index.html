@@ -25,6 +25,10 @@
   })();
 </script>
 
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&display=swap" rel="stylesheet">
+
 <style>
   /* Colour tokens for both themes. JS reads these at runtime (via
      getComputedStyle) so the globe's colours stay in sync with whichever
@@ -80,7 +84,7 @@
     height: 100%;
     overflow: hidden;
     background: var(--bg);
-    font-family: "Helvetica Neue", Arial, sans-serif;
+    font-family: "Sora", "Helvetica Neue", Arial, sans-serif;
   }
 
   /* Cross-fades the page chrome's colours when the theme toggle flips,
@@ -433,6 +437,11 @@
     font-weight: 700;
     letter-spacing: -.02em;
     font-style: italic;
+    /* The fallback stack's Helvetica Neue/Arial tops out at 700 (no real
+       800/900 weight to step up to), so a touch more thickness comes from
+       a hairline stroke instead of a font-weight bump that would just get
+       clamped back down to 700 there. */
+    -webkit-text-stroke: .4px currentColor;
   }
   .panel-stat-meta {
     font-size: .76rem;
