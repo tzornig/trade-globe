@@ -97,7 +97,7 @@
      folded into its own transition list further down, since a second rule
      here would just lose to it on cascade order. */
   html, body, #readout, #theme-toggle, #stroke-mode-toggle, #flip-toggle, #country-search,
-  #search-results-wrap, .panel-close {
+  #search-results-wrap, .panel-close, #brand {
     transition: background-color 320ms ease, border-color 320ms ease, color 320ms ease;
   }
 
@@ -234,6 +234,21 @@
     left: 1.5rem;
     width: 16rem;
     max-width: calc(100vw - 3rem);
+  }
+  /* Placeholder wordmark, sitting above the search box until there's a
+     real logo — deliberately faint (low opacity, not a dim colour) so it
+     reads as quiet branding rather than another piece of UI competing
+     with the search box right below it. font-weight/letter-spacing match
+     the other Sora headings (.panel-title, #readout .name) so it doesn't
+     read as a one-off. */
+  #brand {
+    margin-bottom: .6rem;
+    font-size: 1.2rem;
+    font-weight: 700;
+    letter-spacing: -.02em;
+    color: var(--text);
+    opacity: .38;
+    user-select: none;
   }
   #country-search {
     box-sizing: border-box;
@@ -536,6 +551,8 @@
 <div id="globe"></div>
 
 <div id="search">
+  <!-- Placeholder wordmark until there's a real logo — see #brand's CSS. -->
+  <div id="brand" aria-hidden="true">Good Globe</div>
   <!-- Free typing only filters the list below — onchange never fires from
        text alone. A country is only "picked" via selectCountry(), wired to
        the dropdown's mouse and keyboard handlers further down. -->
@@ -1760,15 +1777,17 @@
   const VALUE_STROKE_MAX_USD = 6e11;
 
   // Deliberately *not* the same visual range as the "share" formula below
-  // (0.22 to 0.22 + 4.5) anymore — a first pass kept them matched so
+  // (0.22 to 0.22 + 5.5) anymore — a first pass kept them matched so
   // switching modes wouldn't jump the overall scale, but that meant
   // value mode's floor and ceiling were borrowed from a formula with a
   // totally different job (share is already 0-1, nothing to compress).
-  // 0.08-8.08 gives value mode its own, wider range: a lower floor so a
+  // 0.08-9.58 gives value mode its own, wider range: a lower floor so a
   // country's negligible partners (North Korea's ~$2M non-China imports)
   // read as closer to invisible instead of merely thin, and a higher
   // ceiling so a true giant (China-USA, $455B) reads as genuinely thick
-  // rather than "a bit thicker than everything else."
+  // rather than "a bit thicker than everything else." (Ceiling bumped
+  // from 8 to 9.5 alongside share's multiplier — same "give the thickest
+  // lines more room" request, same floor left untouched either way.)
   //
   // Normalizes by value^0.7, not sqrt (value^0.5) or log. Log was the
   // first pass — the natural choice for a range spanning five orders of
@@ -1787,7 +1806,7 @@
   function valueStrokeWidth(usd) {
     const clamped = Math.min(VALUE_STROKE_MAX_USD, Math.max(VALUE_STROKE_MIN_USD, usd));
     const t = (Math.pow(clamped, 0.7) - Math.pow(VALUE_STROKE_MIN_USD, 0.7)) / (Math.pow(VALUE_STROKE_MAX_USD, 0.7) - Math.pow(VALUE_STROKE_MIN_USD, 0.7));
-    return 0.08 + t * 8;
+    return 0.08 + t * 9.5;
   }
 
   // Arcs mirror whichever direction/year the panel is currently showing.
@@ -1848,7 +1867,12 @@
       // relationship in absolute terms, compared to every other pair on
       // the globe" — see valueStrokeWidth() above. Toggled via
       // #stroke-mode-toggle; strokeMode further up.
-      .arcStroke(d => strokeMode === 'value' ? valueStrokeWidth(d.value) : 0.22 + d.share * 4.5)
+      //
+      // The 5.5 multiplier (was 4.5) only widens the top end — the 0.22
+      // floor for a barely-there partner is untouched — so a dominant
+      // share (North Korea's China arc, effectively 1.0) reads as
+      // noticeably thicker without making every thin arc thicker too.
+      .arcStroke(d => strokeMode === 'value' ? valueStrokeWidth(d.value) : 0.22 + d.share * 5.5)
       // ARC_DASH_LENGTH/ARC_DASH_GAP/ARC_DASH_ANIMATE_MS — declared with the
       // ripple constants above, which derive the ripple's own timing from
       // these same three so the two animations stay in step.
