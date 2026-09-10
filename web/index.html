@@ -418,7 +418,7 @@
      control shape, just with a different active treatment — the year
      tabs are a neutral highlight, direction is colour-coded so a
      viewer always knows which side of the trade they're looking at. */
-  .panel-years, .panel-direction {
+  .panel-direction {
     display: flex;
     gap: .3rem;
     margin-bottom: .8rem;
@@ -426,7 +426,7 @@
     border-radius: .8rem;
     border: 1px solid var(--border);
   }
-  .panel-years button, .panel-direction button {
+  .panel-direction button {
     flex: 1;
     padding: .4rem 0;
     border-radius: .55rem;
@@ -439,16 +439,69 @@
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
   }
-  /* Neutral on purpose: the year tabs pick a time period, not a trade
-     direction, so they shouldn't borrow --land-hover (teal, meant for the
-     globe) or lean toward either --export-color/--import-color. Tinting
-     off --text keeps it theme-correct without a hue bias. */
-  .panel-years button.active { background: color-mix(in srgb, var(--text) 14%, transparent); color: var(--text); }
   .panel-direction button.active.export { background: var(--export-color); color: var(--bg); }
   .panel-direction button.active.import { background: var(--import-color); color: var(--bg); }
-  .panel-years button:focus-visible, .panel-direction button:focus-visible {
+  .panel-direction button:focus-visible {
     outline: 2px solid var(--border-hover);
     outline-offset: 1px;
+  }
+
+  /* Year scrubber: a single-handle timeline over this country's own
+     sorted year list, replacing what used to be one button per year — a
+     30-year backfill made that a 30-button row, which never had a design
+     for wrapping or scrolling. Indexed by POSITION in the year list, not
+     the calendar year itself, so a country with gaps or a later start
+     year (e.g. South Sudan, independent 2011) still lands on a real year
+     at every slider position. This is also meant to be the base a
+     range-brush (lump years together) and a play/pause animated-trend
+     control grow from later — keep that shape in mind before reworking.
+     Neutral --atmosphere/--text tokens on purpose: like the old tabs,
+     this picks a time period, not a trade direction, so it shouldn't
+     lean on --export-color/--import-color. */
+  .panel-years { margin-bottom: .8rem; }
+  .panel-year-row { display: flex; align-items: center; gap: .5rem; }
+  .panel-year-endpoint { font-size: .7rem; font-weight: 600; color: var(--hint); min-width: 2.6em; }
+  .panel-year-endpoint.max { text-align: right; }
+  .year-slider {
+    flex: 1;
+    -webkit-appearance: none;
+    appearance: none;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--bar-track);
+    outline: none;
+    cursor: pointer;
+  }
+  .year-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--atmosphere);
+    border: 2px solid var(--bg);
+    box-shadow: 0 0 0 1px var(--border);
+    cursor: pointer;
+  }
+  .year-slider::-moz-range-thumb {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--atmosphere);
+    border: 2px solid var(--bg);
+    box-shadow: 0 0 0 1px var(--border);
+    cursor: pointer;
+  }
+  .year-slider:focus-visible {
+    outline: 2px solid var(--border-hover);
+    outline-offset: 2px;
+  }
+  .panel-year-value {
+    text-align: center;
+    font-size: .8rem;
+    font-weight: 600;
+    color: var(--text);
+    margin-top: .35rem;
   }
 
   .panel-stat-value {
@@ -588,7 +641,12 @@
   <div class="hint">Drag to rotate &middot; scroll to zoom</div>
 </div>
 
-<div id="loading">Loading country shapes…</div>
+<!-- This text is what's actually on screen for the entire wait behind the
+     two blocking <script src> tags below — trade-data.js is by far the
+     larger of the two (30 years of BACI now makes it ~26MB) — so it needs
+     to say so. It gets swapped to "Loading country shapes…" right before
+     that fetch actually starts, further down. -->
+<div id="loading">Loading trade data…</div>
 
 <!-- globe.gl is the library that does the 3D work. Loading it from a CDN
      (a public file host) means there is nothing to install to get started. -->
@@ -598,7 +656,10 @@
      Loaded as a plain script tag rather than fetched as JSON so this page
      keeps working when opened straight from Finder/Explorer via a
      file:// URL — fetch()/XHR against file:// is blocked by Chrome's
-     local-file CORS rules, but a <script src> tag isn't. -->
+     local-file CORS rules, but a <script src> tag isn't. This is also
+     the slow part of startup (~26MB as of the 1995-2024 BACI backfill) —
+     the #loading text above is written for the wait behind this tag
+     specifically, not the shape-fetch further down. -->
 <script src="../build/trade-data.js"></script>
 
 <script>
@@ -1913,14 +1974,25 @@
     }
 
     const { data } = panelState;
-    const years = Object.keys(data.years).map(Number).sort((a, b) => b - a);
+    const years = Object.keys(data.years).map(Number).sort((a, b) => a - b); // oldest first: left-to-right timeline order
     const y = currentPanelYearData();
     const isExport = panelDirection === 'export';
 
-    const yearTabs = years.map(yr => `
-      <button data-action="year" data-year="${yr}" class="${String(yr) === panelYear ? 'active' : ''}">
-        ${yr}${data.years[yr].provisional ? '&thinsp;&bull;' : ''}
-      </button>`).join('');
+    // -1 (panelYear not in this country's own year list) falls back to the
+    // newest year, same defensive fallback currentPanelYearData() already
+    // uses — shouldn't normally happen since openPanel() resets panelYear
+    // per country, but a country with a gap at the previous selection
+    // shouldn't be able to desync the slider from what's actually shown.
+    const yearIndex = years.indexOf(Number(panelYear));
+    const yearScrubber = `
+      <div class="panel-year-row">
+        <span class="panel-year-endpoint">${years[0]}</span>
+        <input type="range" class="year-slider" data-action="year-slider"
+          min="0" max="${years.length - 1}" step="1"
+          value="${yearIndex === -1 ? years.length - 1 : yearIndex}" aria-label="Year">
+        <span class="panel-year-endpoint max">${years[years.length - 1]}</span>
+      </div>
+      <div class="panel-year-value">${panelYear}${y.provisional ? ' · provisional' : ''}</div>`;
 
     const directionToggle = `
       <div class="panel-direction">
@@ -1987,7 +2059,7 @@
     ].filter(Boolean).map(n => `<div class="panel-note">${n}</div>`).join('');
 
     panelEl.innerHTML = header + `
-      <div class="panel-years">${yearTabs}</div>
+      <div class="panel-years">${yearScrubber}</div>
       ${directionToggle}
       ${stats}
       <div class="panel-section">
@@ -2012,14 +2084,40 @@
     if (!btn) return;
     if (btn.dataset.action === 'close') {
       closePanel();
-    } else if (btn.dataset.action === 'year') {
-      panelYear = btn.dataset.year;
-      renderPanelContent();
     } else if (btn.dataset.action === 'direction') {
       panelDirection = btn.dataset.direction;
       renderPanelContent();
     }
   });
+
+  // The year slider needs its own listeners rather than the delegated
+  // click handler above — 'input' event (fires continuously while
+  // dragging, only wired to update the label live). The expensive part
+  // (stats/partners/arcs — renderPanelContent()) is deliberately deferred
+  // to 'change' (fires once, on release): rebuilding the panel's innerHTML
+  // mid-drag would destroy and recreate this very <input>, which drops
+  // the browser's pointer capture on it and breaks the drag gesture.
+  panelEl.addEventListener('input', e => {
+    const slider = e.target.closest('.year-slider');
+    if (!slider || !panelState || panelState.status !== 'ready') return;
+    const years = Object.keys(panelState.data.years).map(Number).sort((a, b) => a - b);
+    const yr = years[Number(slider.value)];
+    const valueEl = panelEl.querySelector('.panel-year-value');
+    if (valueEl) valueEl.textContent = `${yr}${panelState.data.years[yr].provisional ? ' · provisional' : ''}`;
+  });
+  panelEl.addEventListener('change', e => {
+    const slider = e.target.closest('.year-slider');
+    if (!slider || !panelState || panelState.status !== 'ready') return;
+    const years = Object.keys(panelState.data.years).map(Number).sort((a, b) => a - b);
+    panelYear = String(years[Number(slider.value)]);
+    renderPanelContent();
+  });
+
+  // By this point both blocking <script src> tags (globe.gl, trade-data.js)
+  // have already finished — the wait they caused is over, and this fetch
+  // is the actually-accurate "country shapes" phase the loading text was
+  // originally written for.
+  document.getElementById('loading').textContent = 'Loading country shapes…';
 
   Promise.all([
     fetch(COUNTRIES_URL).then(res => res.json()),
