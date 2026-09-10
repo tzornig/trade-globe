@@ -1,17 +1,22 @@
 #!/usr/bin/env node
 // pipeline/build.mjs
 //
-// Turns the raw BACI trade CSVs (data/raw/HS22/BACI_HS22_Y*.csv) into small
-// per-country JSON summaries (build/countries/{ISO3}.json) that the web app
-// fetches on demand when a country is clicked.
+// Turns the raw BACI trade CSVs (data/raw/{HS92,HS96,...}/BACI_HS*_Y*.csv)
+// into small per-country JSON summaries (build/countries/{ISO3}.json) that
+// the web app fetches on demand when a country is clicked.
 //
 // Usage: node pipeline/build.mjs
 //
 // Design notes worth knowing before touching this file:
-//  - The set of years processed is discovered from whatever
-//    BACI_HS22_Y*.csv files exist on disk, never hardcoded to 2022-2024 —
-//    so dropping more years' files into data/raw/HS22/ and re-running is
-//    all that's needed when the 30-year backfill happens later.
+//  - BACI ships each HS revision (HS92, HS96, HS02, ...) as a separate,
+//    internally-consistent product-code space. We pick ONE revision
+//    folder (HS_REVISION_PREFERENCE above, HS92 preferred — CEPII
+//    reclassifies its entire 1995-latest series into HS92 codes, so it's
+//    the widest single continuous nomenclature) and use every year found
+//    inside it. Revisions are never mixed within one build.
+//  - Within that chosen revision, the set of years processed is discovered
+//    from whatever BACI_<rev>_Y*.csv files exist on disk, never hardcoded —
+//    so dropping more years' files in and re-running is all that's needed.
 //  - BACI's own FAQ says the most recent year in any release is provisional
 //    (source Comtrade data is pulled in January, before the latest year is
 //    fully reported) and gets substantially revised in the next release.
@@ -32,8 +37,30 @@ import path from 'node:path';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
-const RAW_DIR = path.join(REPO_ROOT, 'data', 'raw', 'HS22');
+const RAW_ROOT = path.join(REPO_ROOT, 'data', 'raw');
 const OUT_DIR = path.join(REPO_ROOT, 'build');
+
+// BACI is released as several HS-revision folders (HS92, HS96, HS02, HS07,
+// HS12, HS17, HS22, ...), each internally consistent but using different
+// product codes from the others. Mixing revisions would mean product-code
+// breaks mid-series, so we pick ONE revision folder and use it for every
+// year it contains rather than stitching revisions together. HS92 is
+// preferred when present: CEPII reclassifies the *entire* 1995-latest
+// series into HS92-equivalent codes, so it's the widest continuous history
+// in one nomenclature. Preference order below falls back to narrower
+// revisions if HS92 hasn't been downloaded yet.
+const HS_REVISION_PREFERENCE = ['HS92', 'HS96', 'HS02', 'HS07', 'HS12', 'HS17', 'HS22'];
+
+function findRawDir() {
+  for (const rev of HS_REVISION_PREFERENCE) {
+    const dir = path.join(RAW_ROOT, rev);
+    try {
+      if (readdirSync(dir).some(f => f.startsWith(`BACI_${rev}_Y`))) return { dir, rev };
+    } catch { /* directory doesn't exist yet */ }
+  }
+  throw new Error(`No BACI data found under ${RAW_ROOT}. Expected a subfolder named one of: ${HS_REVISION_PREFERENCE.join(', ')}.`);
+}
+const { dir: RAW_DIR, rev: HS_REVISION } = findRawDir();
 
 // ---------------------------------------------------------------------
 // Tunables
@@ -125,10 +152,18 @@ const TAIWAN_CODE = '490';
 const TAIWAN_DATA_NOTE =
   "Taiwan does not report trade directly to UN Comtrade (it isn't a UN member); BACI records its trade under \"Other Asia, nes,\" reconstructed from partner countries' mirror reporting. Figures may differ from Taiwan's own official statistics.";
 
+// Reference filenames carry a data-vintage version tag (V202601, ...) that
+// changes with every CEPII release; match by prefix instead of pinning it.
+function findRefFile(prefix) {
+  const f = readdirSync(RAW_DIR).find(f => f.startsWith(prefix));
+  if (!f) throw new Error(`No file starting with "${prefix}" found in ${RAW_DIR}`);
+  return path.join(RAW_DIR, f);
+}
+
 async function loadCountryMap() {
   const map = new Map();       // numeric code (string) -> {name, iso2, iso3}
   const excluded = [];         // aggregate/unallocated entities, kept for meta.json
-  await forEachLine(path.join(RAW_DIR, 'country_codes_V202601.csv'), line => {
+  await forEachLine(findRefFile('country_codes_V'), line => {
     const [code, rawName, iso2, iso3] = parseCsvLine(line);
     const name = fixMojibake(rawName);
     if (code === TAIWAN_CODE) {
@@ -181,7 +216,7 @@ async function loadHs2Labels() {
 // seen, not necessarily the heading's most representative one.
 async function loadHs4Labels() {
   const firstDescription = new Map(); // '7202' -> first HS6 description seen
-  await forEachLine(path.join(RAW_DIR, 'product_codes_HS22_V202601.csv'), line => {
+  await forEachLine(findRefFile(`product_codes_${HS_REVISION}_V`), line => {
     const [code, description] = parseCsvLine(line);
     const hs4 = code.slice(0, 4);
     if (firstDescription.has(hs4)) return; // first HS6 seen per heading wins (file is in ascending code order)
@@ -215,7 +250,7 @@ async function loadHs4Labels() {
 }
 
 function discoverYearFiles() {
-  const re = /^BACI_HS22_Y(\d{4})_.*\.csv$/;
+  const re = new RegExp(`^BACI_${HS_REVISION}_Y(\\d{4})_.*\\.csv$`);
   return readdirSync(RAW_DIR)
     .map(f => { const m = f.match(re); return m ? { year: Number(m[1]), file: f } : null; })
     .filter(Boolean)
@@ -453,9 +488,9 @@ async function main() {
   console.log(`  ${countryMap.size} countries, ${excluded.length} aggregate/unallocated entities excluded from partner breakdowns`);
 
   const yearFiles = discoverYearFiles();
-  if (yearFiles.length === 0) throw new Error(`No BACI_HS22_Y*.csv files found in ${RAW_DIR}`);
+  if (yearFiles.length === 0) throw new Error(`No BACI_${HS_REVISION}_Y*.csv files found in ${RAW_DIR}`);
   const maxYear = Math.max(...yearFiles.map(y => y.year));
-  console.log(`Found ${yearFiles.length} year(s): ${yearFiles.map(y => y.year).join(', ')} (${maxYear} flagged provisional)`);
+  console.log(`Using ${HS_REVISION} revision. Found ${yearFiles.length} year(s): ${yearFiles.map(y => y.year).join(', ')} (${maxYear} flagged provisional)`);
 
   const perCountry = new Map(); // iso3 -> { name, years: { [year]: {...} } }
 
