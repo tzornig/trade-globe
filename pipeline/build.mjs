@@ -152,6 +152,40 @@ const TAIWAN_CODE = '490';
 const TAIWAN_DATA_NOTE =
   "Taiwan does not report trade directly to UN Comtrade (it isn't a UN member); BACI records its trade under \"Other Asia, nes,\" reconstructed from partner countries' mirror reporting. Figures may differ from Taiwan's own official statistics.";
 
+// Hong Kong and Macao are Special Administrative Regions of China, not
+// sovereign states — but each is its own customs territory (own customs
+// authority and currency, its own WTO membership distinct from mainland
+// China's), which is exactly why BACI carries them as separate reporting
+// codes with their own totals rather than folding them into China's — the
+// same "distinct trade-reporting identity, not sovereignty" principle
+// this whole app already uses for Taiwan above. Renamed from BACI's own
+// "China, Hong Kong SAR" / "China, Macao SAR" to their common names, each
+// carrying a data_note that states the SAR / customs-territory
+// relationship plainly rather than presenting them as ordinary sovereign
+// countries.
+const sarDataNote = name =>
+  `${name} is a Special Administrative Region of China, not a sovereign state — but it's its own customs territory (own currency, own trade policy, and a WTO membership separate from mainland China's), which is why it reports its own trade figures here rather than being folded into China's.`;
+// Hong Kong's figures carry a second, larger caveat beyond the SAR one:
+// CEPII's own BACI methodology paper (Gaulier & Zignago 2010, "BACI:
+// International Trade Database at the Product-Level") states that
+// re-exportations for Hong Kong (and the US) are dropped in BACI's
+// harmonization process — Hong Kong's real bulk as a transshipment hub
+// made reconciling those flows against their original source country
+// too unreliable otherwise. That's a large exclusion: Hong Kong's own
+// government trade statistics count the full value of goods re-exported
+// through it and report roughly 4x this data's export total, a
+// top-10-ish world rank rather than what's shown here. Verified against
+// this data directly, not just the paper's claim — 2024's #1 "export
+// partner" here is Vietnam at 14% of the total, which isn't remotely
+// true of Hong Kong's actual trade profile and is exactly what
+// re-export-stripped bilateral residue would look like.
+const HK_DATA_NOTE = sarDataNote('Hong Kong') +
+  " BACI also drops Hong Kong's re-export flows entirely as part of its harmonization methodology (source: CEPII's BACI methodology paper) — Hong Kong's own government statistics count those at full value and report a much larger total and a top-10 world rank, versus what's shown here.";
+const SAR_CODES = {
+  '344': { name: 'Hong Kong', dataNote: HK_DATA_NOTE },
+  '446': { name: 'Macao', dataNote: sarDataNote('Macao') },
+};
+
 // Reference filenames carry a data-vintage version tag (V202601, ...) that
 // changes with every CEPII release; match by prefix instead of pinning it.
 function findRefFile(prefix) {
@@ -168,6 +202,10 @@ async function loadCountryMap() {
     const name = fixMojibake(rawName);
     if (code === TAIWAN_CODE) {
       map.set(code, { name: 'Taiwan', iso2: 'TW', iso3: 'TWN', dataNote: TAIWAN_DATA_NOTE });
+      return;
+    }
+    if (SAR_CODES[code]) {
+      map.set(code, { name: SAR_CODES[code].name, iso2, iso3, dataNote: SAR_CODES[code].dataNote });
       return;
     }
     // The remaining aggregate/unallocated entities ("Europe EFTA, nes",
