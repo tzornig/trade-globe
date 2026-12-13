@@ -615,6 +615,83 @@
     border-top: 1px solid var(--border);
   }
   .panel-note + .panel-note { margin-top: .5rem; padding-top: 0; border-top: none; }
+  /* The hint's zoom gesture depends on the input device: a phone or
+     tablet has no scroll wheel. */
+  .zoom-touch { display: none; }
+  @media (hover: none) and (pointer: coarse) {
+    .zoom-mouse { display: none; }
+    .zoom-touch { display: inline; }
+  }
+
+  /* ---------------------------------------------------------------
+     Phones in portrait. Everything above is laid out for a wide screen:
+     a 16rem search box with the control column to its right, and the
+     trade panel as a 23rem card on the right. Under ~640px those
+     collide, so here the search box narrows to leave the controls
+     their own lane, the bottom-left hint and the data credit stack
+     instead of sharing one line, and the trade panel becomes a sheet
+     along the bottom edge, with the globe slid up so the selected
+     country stays in view above it. Nothing here applies on desktop.
+     --------------------------------------------------------------- */
+  @media (max-width: 640px) {
+    #search {
+      top: 1rem;
+      left: 1rem;
+      /* 9.5rem = both 1rem side insets, the control column (its widest
+         pill, "Lines: share", is ~6.7rem wide) and a gap. */
+      width: min(16rem, calc(100vw - 9.5rem));
+      /* Its results dropdown has to open over the bottom sheet. */
+      z-index: 2;
+    }
+    /* iOS Safari zooms the whole page in on any focused input whose text
+       is under 16px, and leaves it zoomed afterwards. */
+    #country-search { font-size: 1rem; }
+
+    /* Same stacking and gaps as on desktop, just a tighter inset. */
+    #theme-toggle { top: 1rem; right: 1rem; }
+    #stroke-mode-toggle { top: 4.25rem; right: 1rem; }
+    #flip-toggle { top: 6.9rem; right: 1rem; }
+
+    #readout { left: 1rem; bottom: 2.5rem; }
+    #credit { left: 1rem; right: auto; bottom: 1rem; }
+
+    #trade-panel {
+      top: auto;
+      right: .5rem;
+      bottom: .5rem;
+      left: .5rem;
+      width: auto;
+      max-width: none;
+      /* Half the screen for the panel, half for the globe. The min-height
+         keeps a short panel (a "no data" country) tall enough to cover
+         the bottom edge of the slid-up globe below. */
+      min-height: 25vh;
+      min-height: 25dvh;
+      max-height: 50vh;
+      max-height: 50dvh;
+      /* Scrolling to the end of the panel shouldn't bounce the page. */
+      overscroll-behavior: contain;
+      /* Settles up from below instead of down from above. */
+      transform: translateY(12px);
+    }
+    /* A comfortable tap target, not a 28px one. */
+    .panel-close { width: 2.25rem; height: 2.25rem; }
+
+    /* flyToCountry() centres the selected country in the canvas, which
+       on a phone is exactly where the sheet now sits. Sliding the canvas
+       up a quarter of the screen puts that centre in the middle of the
+       half that's still visible. globe.gl measures the canvas with
+       getBoundingClientRect() on every pointer event, so taps still land
+       on the right country while it's moved. */
+    #globe { transition: transform 600ms ease; }
+    body:has(#trade-panel.visible) #globe {
+      transform: translateY(-25vh);
+      transform: translateY(-25dvh);
+    }
+    /* The panel's own header already names the country, and both of
+       these would otherwise show through the translucent sheet. */
+    body:has(#trade-panel.visible) :is(#readout, #credit) { visibility: hidden; }
+  }
 </style>
 </head>
 <body>
@@ -658,7 +735,7 @@
   <div class="name" id="country">
     <span class="flag" id="country-flag" aria-hidden="true"></span><span id="country-name"></span>
   </div>
-  <div class="hint">Drag to rotate &middot; scroll to zoom</div>
+  <div class="hint">Drag to rotate &middot; <span class="zoom-mouse">scroll</span><span class="zoom-touch">pinch</span> to zoom</div>
 </div>
 
 <!-- This text is what's actually on screen for the entire wait behind the
@@ -1064,7 +1141,13 @@
     nameEl.style.setProperty('--name-scale', 1);
     const natural = nameEl.scrollWidth;
     if (!natural) return;
-    const budget = panelEl.getBoundingClientRect().left - nameEl.getBoundingClientRect().left - 24;
+    // On a phone the panel is a full-width sheet along the bottom (see
+    // the max-width: 640px block in the CSS), so it no longer bounds the
+    // name on the right: the viewport edge does.
+    const nameLeft = nameEl.getBoundingClientRect().left;
+    const panelLeft = panelEl.getBoundingClientRect().left;
+    const rightEdge = panelLeft > nameLeft ? panelLeft : document.documentElement.clientWidth;
+    const budget = rightEdge - nameLeft - 24;
     if (natural > budget) {
       nameEl.style.setProperty('--name-scale', Math.max(NAME_MIN_SCALE, budget / natural));
     }
