@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Trade Globe</title>
+<meta name="description" content="An interactive 3D globe of world trade: pick a country to see who it sells to and buys from, what it trades, and how that changed from 1995 to 2024. Built on CEPII's BACI dataset.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Trade Globe">
+<meta property="og:description" content="An interactive 3D globe of world trade: pick a country to see who it sells to and buys from, what it trades, and how that changed from 1995 to 2024. Built on CEPII's BACI dataset.">
 
 <script>
   // Decide light/dark before anything paints, so there's no flash of the
@@ -97,7 +101,7 @@
      folded into its own transition list further down, since a second rule
      here would just lose to it on cascade order. */
   html, body, #readout, #theme-toggle, #stroke-mode-toggle, #flip-toggle, #country-search,
-  #search-results-wrap, .panel-close, #brand {
+  #search-results-wrap, .panel-close, #brand, #credit {
     transition: background-color 320ms ease, border-color 320ms ease, color 320ms ease;
   }
 
@@ -145,6 +149,20 @@
     letter-spacing: .04em;
     text-transform: uppercase;
   }
+
+  /* Data credit, bottom right. CEPII publishes BACI under the Etalab Open
+     Licence 2.0, whose one real condition is naming the source — so this
+     has to stay visible on the public page, not just in the repo. It sits
+     before #trade-panel in the DOM, so a tall panel simply covers it. */
+  #credit {
+    position: fixed;
+    right: 1.5rem;
+    bottom: 1.5rem;
+    font-size: .72rem;
+    letter-spacing: .04em;
+    color: var(--hint);
+  }
+  #credit a { color: inherit; }
 
   #loading {
     position: fixed;
@@ -629,6 +647,8 @@
 <button id="stroke-mode-toggle" type="button"></button>
 <button id="flip-toggle" type="button"></button>
 
+<div id="credit">Trade data: <a href="https://www.cepii.fr/CEPII/en/bdd_modele/bdd_modele_item.asp?id=37" target="_blank" rel="noopener">CEPII BACI</a></div>
+
 <!-- Populated entirely by renderPanelContent() in the script below —
      see the "Trade panel" section there for the state machine
      (loading/error/empty/ready) this container renders. -->
@@ -649,8 +669,11 @@
 <div id="loading">Loading trade data…</div>
 
 <!-- globe.gl is the library that does the 3D work. Loading it from a CDN
-     (a public file host) means there is nothing to install to get started. -->
-<script src="https://cdn.jsdelivr.net/npm/globe.gl@2"></script>
+     (a public file host) means there is nothing to install to get started.
+     Pinned to an exact release (not "@2") so a new upstream version can't
+     change or break the live site without anyone touching this file. The
+     two geojson URLs further down are pinned the same way. -->
+<script src="https://cdn.jsdelivr.net/npm/globe.gl@2.46.2/dist/globe.gl.min.js"></script>
 
 <!-- Pipeline output (pipeline/build.mjs), assigned to window.TRADE_DATA.
      Loaded as a plain script tag rather than fetched as JSON so this page
@@ -875,7 +898,7 @@
   // is that anything too small to survive that simplification vanishes
   // outright: Singapore, Vatican, San Marino, Monaco and friends.
   const COUNTRIES_URL =
-    'https://unpkg.com/three-globe/example/country-polygons/ne_110m_admin_0_countries.geojson';
+    'https://cdn.jsdelivr.net/npm/three-globe@2.45.7/example/country-polygons/ne_110m_admin_0_countries.geojson';
 
   // The finer 1:50 million set, fetched only to backfill those missing
   // micro-states — never used wholesale. Swapping the whole globe to this
@@ -884,7 +907,7 @@
   // just the ~30 small shapes 110m drops keeps the extra detail to almost
   // nothing while still getting every country onto the map.
   const EXTRA_COUNTRIES_URL =
-    'https://cdn.jsdelivr.net/gh/nvkelso/natural-earth-vector@master/geojson/ne_50m_admin_0_countries.geojson';
+    'https://cdn.jsdelivr.net/gh/nvkelso/natural-earth-vector@ca96624a56bd078437bca8184e78163e5039ad19/geojson/ne_50m_admin_0_countries.geojson';
 
   // Which features count as a "country" for our purposes. Natural Earth's
   // admin-0 layer also includes dependencies and overseas territories
