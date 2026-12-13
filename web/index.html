@@ -905,6 +905,20 @@
     // set here, but still drawn as an inert background shape; see
     // backgroundFeature near the data-loading code below.
     if (p.ISO_A2 === 'AQ') return false;
+    // Hong Kong and Macao are Special Administrative Regions of China, not
+    // sovereign states, so the sovereignty test below excludes them like
+    // any other dependency (Bermuda, Greenland, ...). But each is its own
+    // customs territory and separate WTO member with its own BACI
+    // trade-reporting code distinct from mainland China's — by GDP they're
+    // also dramatically bigger than every other excluded dependency (Hong
+    // Kong alone outsizes ~170 of the sovereign countries already on this
+    // globe), which the rest of those dependencies aren't. Included
+    // deliberately and specifically as these two, not as a precedent for
+    // dependencies generally — pipeline/build.mjs (SAR_CODES) attaches an
+    // explicit data_note to each stating the SAR/customs-territory
+    // relationship, so the panel doesn't present them as ordinary
+    // sovereign countries.
+    if (p.ISO_A3 === 'HKG' || p.ISO_A3 === 'MAC') return true;
     return p.SOVEREIGNT === p.ADMIN || p.ADMIN === 'Palestine';
   }
 
