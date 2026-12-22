@@ -146,6 +146,13 @@
     vertical-align: .05em;
     margin-right: .2em;
   }
+  /* The year on screen, shown once someone plays or drags the timeline. */
+  #readout .year {
+    margin-left: .3em;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+    color: var(--hint);
+  }
   #readout .hint {
     font-size: .78rem;
     color: var(--hint);
@@ -472,9 +479,9 @@
      for wrapping or scrolling. Indexed by POSITION in the year list, not
      the calendar year itself, so a country with gaps or a later start
      year (e.g. South Sudan, independent 2011) still lands on a real year
-     at every slider position. This is also meant to be the base a
-     range-brush (lump years together) and a play/pause animated-trend
-     control grow from later — keep that shape in mind before reworking.
+     at every slider position. The play button to its left steps through
+     the same list. This is also meant to be the base a range-brush (lump
+     years together) grows from later.
      Neutral --atmosphere/--text tokens on purpose: like the old tabs,
      this picks a time period, not a trade direction, so it shouldn't
      lean on --export-color/--import-color. */
@@ -516,6 +523,36 @@
     outline: 2px solid var(--border-hover);
     outline-offset: 2px;
   }
+  .play-toggle {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    padding: 0;
+    border-radius: 50%;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--text);
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .play-toggle svg { width: .85rem; height: .85rem; fill: currentColor; }
+  .play-toggle:focus-visible {
+    outline: 2px solid var(--border-hover);
+    outline-offset: 2px;
+  }
+  .panel-year-note {
+    text-align: center;
+    font-size: .68rem;
+    color: var(--hint);
+    margin-top: .1rem;
+  }
+  /* The sections below the partner list hold still while the years play
+     (see showYear() in the script), so they dim to say "not this year". */
+  .panel-details { transition: opacity 200ms; }
+  #trade-panel.playing .panel-details { opacity: .3; }
+
   .panel-year-value {
     text-align: center;
     font-size: .8rem;
@@ -525,6 +562,7 @@
   }
 
   .panel-stat-value {
+    font-variant-numeric: tabular-nums;  /* steadier while counting */
     font-size: 2rem;
     font-weight: 700;
     letter-spacing: -.02em;
@@ -565,6 +603,10 @@
     line-height: 1.4;
   }
 
+  /* Anchors the row animation in updatePartnerRows(). */
+  .partner-rows { position: relative; }
+  .partner-rows .panel-row.leaving { position: absolute; left: 0; right: 0; }
+
   .panel-row { padding: .3rem 0; }
   .panel-row .rowname {
     display: flex;
@@ -582,6 +624,7 @@
   }
   .panel-row .bar-fill { height: 100%; border-radius: 999px; }
   .panel-row .reciprocal { font-size: .68rem; color: var(--hint); margin-top: .22rem; }
+  .panel-row .reciprocal:empty { display: none; }
 
   .panel-chip-row { display: flex; flex-wrap: wrap; gap: .4rem; }
   .panel-chip {
@@ -677,7 +720,7 @@
       transform: translateY(12px);
     }
     /* A comfortable tap target, not a 28px one. */
-    .panel-close { width: 2.25rem; height: 2.25rem; }
+    .panel-close, .play-toggle { width: 2.25rem; height: 2.25rem; }
 
     /* flyToCountry() centres the selected country in the canvas, which
        on a phone is exactly where the sheet now sits. Sliding the canvas
@@ -735,7 +778,7 @@
 
 <div id="readout">
   <div class="name" id="country">
-    <span class="flag" id="country-flag" aria-hidden="true"></span><span id="country-name"></span>
+    <span class="flag" id="country-flag" aria-hidden="true"></span><span id="country-name"></span><span class="year" id="country-year"></span>
   </div>
   <div class="hint">Drag to rotate &middot; <span class="zoom-mouse">scroll</span><span class="zoom-touch">pinch</span> to zoom</div>
 </div>
@@ -880,8 +923,9 @@
     strokeMode = strokeMode === 'value' ? 'share' : 'value';
     try { localStorage.setItem('trade-globe-stroke-mode', strokeMode); } catch (e) {}
     updateStrokeModeButton();
-    if (panelState && panelState.status === 'ready') {
-      updateArcs(panelState.feature, currentPanelYearData(), panelDirection === 'export');
+    // Mid-play, moveArcs() is already redrawing the arcs on every frame.
+    if (globe && arcs.size && !playing) {
+      globe.arcsTransitionDuration(ARC_TRANSITION_MS).arcStroke(arcStroke);
     }
   });
 
@@ -1049,6 +1093,7 @@
   const nameEl = document.getElementById('country');
   const flagEl = document.getElementById('country-flag');
   const nameTextEl = document.getElementById('country-name');
+  const yearTextEl = document.getElementById('country-year');
 
   // The 110m dataset (our main source, see COUNTRIES_URL below) has no
   // ISO_A2_EH field, and a couple of its sovereign entries carry no usable
@@ -1163,6 +1208,7 @@
     if (feature) {
       flagEl.textContent = flagEmoji(feature);
       nameTextEl.textContent = feature.properties.ADMIN;
+      yearTextEl.textContent = timelineUsed && feature === panelState?.feature ? panelYear : '';
       fitNameLabel();
     }
     nameEl.style.opacity = feature ? '1' : '0';
@@ -1217,6 +1263,9 @@
   // edges — still framed by RIPPLE_PULSE_MS, just eased instead of a flat
   // plateau, so it reads as a brightening rather than a strobe.
   function rippleIntensityAt(elapsedMs) {
+    return dashGap / ARC_DASH_GAP * ripplePulseAt(elapsedMs); // no dashes, no pulse
+  }
+  function ripplePulseAt(elapsedMs) {
     const phase = ((elapsedMs % RIPPLE_PERIOD_MS) + RIPPLE_PERIOD_MS) % RIPPLE_PERIOD_MS;
     if (phase >= RIPPLE_PULSE_MS) return 0;
     return Math.sin((phase / RIPPLE_PULSE_MS) * Math.PI);
@@ -1250,10 +1299,11 @@
     rippleRAF = rippleTargets.size ? requestAnimationFrame(rippleStep) : null;
   }
 
-  // (Re)starts the pulse clock — called every time updateArcs() lands a
-  // fresh set of targets, so the ripple restarts in step with the new arcs
-  // instead of continuing on whatever phase the previous selection left it at.
-  function startRippleLoop(targets) {
+  // Called every time updateArcs() lands a set of targets. A fresh set of
+  // arcs restarts the pulse clock, so the ripple starts in step with them.
+  // A year change passes restart = false: most arcs carry on from the year
+  // before, dashes and all, so the pulse has to carry on with them.
+  function startRippleLoop(targets, restart = true) {
     rippleTargets = targets;
     if (!targets.size) { stopRippleLoop(); return; }
     // three-globe eases every polygonCapColor push over POLYGON_TRANSITION_MS
@@ -1266,8 +1316,10 @@
     // whichever half-finished tween the next ripple frame interrupted.
     // Zeroed for as long as the loop runs; restored in stopRippleLoop().
     if (rippleRAF === null) globe.polygonsTransitionDuration(0);
-    rippleStartTime = performance.now();
-    lastRippleSample = 0;
+    if (restart || rippleRAF === null) {
+      rippleStartTime = performance.now();
+      lastRippleSample = 0;
+    }
     if (rippleRAF === null) rippleRAF = requestAnimationFrame(rippleStep);
   }
 
@@ -1285,8 +1337,12 @@
   // origin/year yet) routes through, so the ripple never keeps running
   // over a globe with no arcs left on it.
   function clearArcsAndRipple() {
+    arcs = new Map();
+    arcsKey = null;
+    cancelAnimationFrame(arcMoveRAF);
     globe.arcsData([]);
     stopRippleLoop();
+    applyPolygonStyle(); // drops the partner tint along with the arcs
   }
 
   // Shared by applyPolygonStyle() (the real thing), the ripple tick (just
@@ -1300,13 +1356,17 @@
       // colour just momentarily more solid.
       return rippleTargets.has(d) ? rippledColor(liveColors.landHover, rippleIntensity, 1) : liveColors.landHover;
     }
-    if (partners.has(d)) {
+    // An arc fading out belongs to a country that's no longer a partner this
+    // year, but its tint should fade along with it rather than snap off.
+    const arc = arcs.get(featureCode(d));
+    if (arc || partners.has(d)) {
       // Eases toward landHover's alpha but must never actually reach it —
       // the selected country has to stay the one unambiguous highlight, so
       // this only closes PARTNER_RIPPLE_APPROACH of the gap, leaving a
       // buffer of visibly lower opacity at the very peak of the pulse.
       const peak = liveColors.landPartner.a + (liveColors.landHover.a - liveColors.landPartner.a) * PARTNER_RIPPLE_APPROACH;
-      return rippleTargets.has(d) ? rippledColor(liveColors.landPartner, rippleIntensity, peak) : liveColors.landPartner;
+      const tint = rippleTargets.has(d) ? rippledColor(liveColors.landPartner, rippleIntensity, peak) : liveColors.landPartner;
+      return arc && arc.opacity < 1 ? mixColor(liveColors.land, tint, arc.opacity) : tint;
     }
     return liveColors.land;
   }
@@ -1402,7 +1462,7 @@
         // An arc's colour is stored per vertex, as plain 0-1 sRGB values.
         const attribute = obj.children[0]?.geometry.getAttribute('color');
         if (!attribute) return;
-        const rgba = [arcColor.r / 255, arcColor.g / 255, arcColor.b / 255, arcColor.a];
+        const rgba = [arcColor.r / 255, arcColor.g / 255, arcColor.b / 255, arcColor.a * obj.__data.opacity];
         for (let i = 0; i < attribute.array.length; i++) attribute.array[i] = rgba[i % 4];
         attribute.needsUpdate = true;
       }
@@ -1920,6 +1980,7 @@
   }
 
   function openPanel(feature) {
+    resetPlayback();
     const iso3 = featureCode(feature);
     const data = TRADE_DATA ? TRADE_DATA[iso3] : undefined;
 
@@ -1934,17 +1995,16 @@
     }
     panelEl.classList.add('visible');
     renderPanelContent();
+    updateLabel(); // drops the previous country's year
   }
 
   function closePanel() {
+    resetPlayback();
     panelState = null;
     panelEl.classList.remove('visible');
     panelEl.innerHTML = '';
     selected = null;
-    if (globe) {
-      clearArcsAndRipple();
-      applyPolygonStyle();
-    }
+    if (globe) clearArcsAndRipple();
     updateLabel();
     searchInput.value = '';
   }
@@ -2020,89 +2080,215 @@
   // Arcs mirror whichever direction/year the panel is currently showing.
   // Partners with no globe polygon (Hong Kong, Macao, ...) are silently
   // skipped — there's no centroid to draw an endpoint at.
-  function updateArcs(feature, yearData, isExport) {
+  // The arcs on screen, partner ISO3 -> arc object. three-globe matches arcs
+  // between updates by object identity, so a partner that stays in the top 8
+  // from one year to the next has to keep the *same* object: its arc then
+  // eases to its new thickness with its dashes still flowing, where a new
+  // object would be torn down and redrawn from scratch.
+  let arcs = new Map();
+  let arcsKey = null;  // country + direction the arcs above belong to
+  let arcFadeRAF = null;
+
+  // How long a year change takes to settle: partner rows sliding, arcs
+  // fading in and out, the headline total counting.
+  const YEAR_CHANGE_MS = 400;
+
+  // Dashes flowing along an arc show which way the goods go, but they also
+  // hide most of the line, so a change in its thickness is hard to see.
+  // While the years are moving the gaps close and each arc is one solid
+  // line that swells and thins; they reopen once the year holds still.
+  // dashGap is the gap on screen now, somewhere between 0 and ARC_DASH_GAP.
+  let dashGap = ARC_DASH_GAP;
+  let dashGapRAF = null;
+  const dashLength = () => ARC_DASH_LENGTH + ARC_DASH_GAP - dashGap; // same overall rhythm throughout
+  function setArcsSolid(solid) {
+    const from = dashGap;
+    const target = solid ? 0 : ARC_DASH_GAP;
+    const start = performance.now();
+    cancelAnimationFrame(dashGapRAF);
+    if (from === target) return;
+    (function step(now) {
+      const t = reducedMotion.matches ? 1 : Math.min(1, Math.max(0, (now - start) / 300));
+      dashGap = from + (target - from) * t;
+      arcs.forEach(d => {
+        const uniforms = d.__threeObjArc?.children[0]?.material.uniforms;
+        if (!uniforms?.gapSize) return; // not drawn yet: it'll read dashGap when it is
+        uniforms.gapSize.value = dashGap;
+        uniforms.dashSize.value = dashLength();
+      });
+      if (t < 1) dashGapRAF = requestAnimationFrame(step);
+    })(start);
+  }
+
+  // Altitude still scales with the arc's own great-circle distance
+  // first, so a long arc always clears the globe (see geoDistanceRadians
+  // above) — 0.19 is a trimmed-down coefficient, well under three-
+  // globe's own auto-scale default of 0.25 (distance/2 * 0.5) but still
+  // comfortably clear of the ~0.095-equivalent that let arcs sag through
+  // the globe before this was distance-aware at all. Because it
+  // multiplies distance rather than adding a flat amount, nudging it up
+  // (was 0.15) raises long arcs — the ones close enough to antipodal to
+  // still graze land past their midpoint, e.g. Brazil→Singapore — by a
+  // lot more in absolute terms than it raises short ones, which barely
+  // move. Share only nudges altitude a little on top of that; it does
+  // most of its work on thickness instead (below), which has no
+  // clearance to worry about and can afford a much more pronounced
+  // spread between a country's biggest and smallest partners. A small
+  // floor keeps very short hops between neighbors from going flat.
+  const arcAltitude = d => Math.max(0.035, d.dist * (0.19 + d.share * 0.12));
+
+  // "share" (default) reads as "how does this partner rank *within
+  // this country's own trade*" — Chad's fairly even split across
+  // several partners draws several similarly-thick lines, North
+  // Korea's near-total dependence on China draws one dominant line and
+  // the rest thin. "value" instead reads as "how big is this trade
+  // relationship in absolute terms, compared to every other pair on
+  // the globe" — see valueStrokeWidth() above. Toggled via
+  // #stroke-mode-toggle; strokeMode further up.
+  //
+  // The 5.5 multiplier (was 4.5) only widens the top end — the 0.22
+  // floor for a barely-there partner is untouched — so a dominant
+  // share (North Korea's China arc, effectively 1.0) reads as
+  // noticeably thicker without making every thin arc thicker too.
+  const arcStroke = d => strokeMode === 'value' ? valueStrokeWidth(d.value) : 0.22 + d.share * 5.5;
+
+  // Carries every arc from the thickness it has to its new year's, at an
+  // even speed so back-to-back years read as one continuous change.
+  // three-globe's own transition eases to a stop at every year instead.
+  let arcMoveRAF = null;
+  function moveArcs(durationMs) {
+    cancelAnimationFrame(arcMoveRAF);
+    const start = performance.now();
+    const from = new Map([...arcs.values()].map(d => [d, { share: d.share, value: d.value }]));
+    (function step(now) {
+      const t = durationMs ? Math.min(1, Math.max(0, (now - start) / durationMs)) : 1;
+      from.forEach((was, d) => {
+        d.share = was.share + (d.toShare - was.share) * t;
+        d.value = was.value + (d.toValue - was.value) * t;
+      });
+      globe.arcAltitude(arcAltitude).arcStroke(arcStroke);
+      if (t < 1) arcMoveRAF = requestAnimationFrame(step);
+    })(start);
+  }
+
+  // Fades arcs in and out by writing their opacity straight to the vertex
+  // colours, for the same reason as paintGlobeDirect().
+  function startArcFade() {
+    if (arcFadeRAF !== null) return;
+    let last = performance.now();
+    arcFadeRAF = requestAnimationFrame(function step(now) {
+      const change = Math.max(0, now - last) / YEAR_CHANGE_MS;
+      last = now;
+      let removed = false;
+      let busy = false;
+      const settled = [...arcs.values()].find(d => d.opacity === 1 && d.__threeObjArc);
+      const baseAlpha = (panelDirection === 'export' ? liveColors.exportColor : liveColors.importColor).a;
+
+      arcs.forEach((d, iso3) => {
+        const target = d.leaving ? 0 : 1;
+        if (d.opacity === target && !d.leaving) return;
+        const mesh = d.__threeObjArc?.children[0];
+        const attribute = mesh?.geometry.getAttribute('color');
+        // globe.gl adds a new arc on its own next tick: wait for it.
+        if (!attribute && !d.leaving) { busy = true; return; }
+
+        // Start a new arc's dashes in step with the ones already flowing.
+        if (d.opacity === 0 && !d.leaving && settled) {
+          mesh.material.uniforms.dashTranslate.value =
+            settled.__threeObjArc.children[0].material.uniforms.dashTranslate.value;
+        }
+        d.opacity = d.leaving ? Math.max(0, d.opacity - change) : Math.min(1, d.opacity + change);
+        if (attribute) {
+          for (let i = 3; i < attribute.array.length; i += 4) attribute.array[i] = baseAlpha * d.opacity;
+          attribute.needsUpdate = true;
+        }
+        if (d.leaving && d.opacity === 0) { arcs.delete(iso3); removed = true; }
+        else if (d.opacity !== target) busy = true;
+      });
+
+      if (removed) globe.arcsData([...arcs.values()]);
+      arcFadeRAF = busy ? requestAnimationFrame(step) : null;
+      if (!busy) applyPolygonStyle(); // settle the tints on their final colour
+    });
+  }
+
+  // animate: carry on from the arcs already on screen instead of switching.
+  function updateArcs(feature, yearData, isExport, animate = false) {
     const origin = centroidByIso3.get(featureCode(feature));
     if (!origin || !yearData) { clearArcsAndRipple(); return; }
 
-    const partners = isExport ? yearData.top_export_partners : yearData.top_import_partners;
-    const arcs = partners
-      .map(p => {
-        const partner = centroidByIso3.get(p.iso3);
-        if (!partner) return null;
+    const key = `${featureCode(feature)} ${isExport ? 'export' : 'import'}`;
+    const isNewSet = key !== arcsKey;
+    if (isNewSet) { arcs = new Map(); arcsKey = key; }
+    const fade = animate && !isNewSet;
+
+    const current = new Set();
+    (isExport ? yearData.top_export_partners : yearData.top_import_partners).forEach(p => {
+      const partner = centroidByIso3.get(p.iso3);
+      if (!partner) return;
+      current.add(p.iso3);
+
+      let arc = arcs.get(p.iso3);
+      if (!arc) {
         // Exports flow out from the selected country to each partner;
         // imports flow the other way, from each partner into it — the arc's
         // start/end order is what the dash animation reads as direction.
         const from = isExport ? origin : partner;
         const to = isExport ? partner : origin;
-        return {
+        arc = {
           startLat: from.centerLat, startLng: from.centerLng,
           endLat: to.centerLat, endLng: to.centerLng,
-          share: p.share,
-          value: p.value_usd,
           dist: geoDistanceRadians(from.centerLat, from.centerLng, to.centerLat, to.centerLng),
           // Where this arc lands — each partner in export mode, the
           // selected country itself in import mode — feeds the ripple below.
           targetFeature: isExport ? iso3ToFeature.get(p.iso3) : feature,
+          share: p.share,      // on screen now; eases towards toShare
+          value: p.value_usd,  // likewise, towards toValue
+          opacity: 0,
         };
-      })
-      .filter(Boolean);
+        arcs.set(p.iso3, arc);
+      }
+      arc.toShare = p.share;
+      arc.toValue = p.value_usd;
+      arc.leaving = false;
+      if (!fade) arc.opacity = 1;
+    });
+    arcs.forEach((arc, iso3) => {
+      if (current.has(iso3)) return;
+      if (fade) arc.leaving = true;
+      else arcs.delete(iso3);
+    });
 
-    const arcColor = isExport ? colors.exportColor : colors.importColor;
     globe
-      .arcsData(arcs)
-      .arcColor(() => arcColor)
-      // Altitude still scales with the arc's own great-circle distance
-      // first, so a long arc always clears the globe (see geoDistanceRadians
-      // above) — 0.19 is a trimmed-down coefficient, well under three-
-      // globe's own auto-scale default of 0.25 (distance/2 * 0.5) but still
-      // comfortably clear of the ~0.095-equivalent that let arcs sag through
-      // the globe before this was distance-aware at all. Because it
-      // multiplies distance rather than adding a flat amount, nudging it up
-      // (was 0.15) raises long arcs — the ones close enough to antipodal to
-      // still graze land past their midpoint, e.g. Brazil→Singapore — by a
-      // lot more in absolute terms than it raises short ones, which barely
-      // move. Share only nudges altitude a little on top of that; it does
-      // most of its work on thickness instead (below), which has no
-      // clearance to worry about and can afford a much more pronounced
-      // spread between a country's biggest and smallest partners. A small
-      // floor keeps very short hops between neighbors from going flat.
-      .arcAltitude(d => Math.max(0.035, d.dist * (0.19 + d.share * 0.12)))
-      // "share" (default) reads as "how does this partner rank *within
-      // this country's own trade*" — Chad's fairly even split across
-      // several partners draws several similarly-thick lines, North
-      // Korea's near-total dependence on China draws one dominant line and
-      // the rest thin. "value" instead reads as "how big is this trade
-      // relationship in absolute terms, compared to every other pair on
-      // the globe" — see valueStrokeWidth() above. Toggled via
-      // #stroke-mode-toggle; strokeMode further up.
-      //
-      // The 5.5 multiplier (was 4.5) only widens the top end — the 0.22
-      // floor for a barely-there partner is untouched — so a dominant
-      // share (North Korea's China arc, effectively 1.0) reads as
-      // noticeably thicker without making every thin arc thicker too.
-      .arcStroke(d => strokeMode === 'value' ? valueStrokeWidth(d.value) : 0.22 + d.share * 5.5)
+      .arcsData([...arcs.values()])
+      .arcColor(d => {
+        const c = isExport ? liveColors.exportColor : liveColors.importColor;
+        return colorToCss({ ...c, a: c.a * d.opacity });
+      })
+      .arcDashLength(dashLength)
+      .arcDashGap(() => dashGap)
       // ARC_DASH_LENGTH/ARC_DASH_GAP/ARC_DASH_ANIMATE_MS — declared with the
       // ripple constants above, which derive the ripple's own timing from
       // these same three so the two animations stay in step.
-      .arcDashLength(ARC_DASH_LENGTH)
-      .arcDashGap(ARC_DASH_GAP)
       .arcDashAnimateTime(ARC_DASH_ANIMATE_MS)
-      .arcsTransitionDuration(ARC_TRANSITION_MS);
+      // Only for a fresh set easing into place: across years, moveArcs()
+      // does the easing.
+      .arcsTransitionDuration(isNewSet ? ARC_TRANSITION_MS : 0);
+    moveArcs(fade ? PLAY_STEP_MS : 0);
 
-    startRippleLoop(new Set(arcs.map(d => d.targetFeature).filter(Boolean)));
+    if (fade) startArcFade();
+    startRippleLoop(
+      new Set([...arcs.values()].filter(d => !d.leaving).map(d => d.targetFeature).filter(Boolean)),
+      isNewSet);
+    applyPolygonStyle(); // which countries are partners may have changed
   }
 
   function renderPanelContent() {
     if (!panelState) { panelEl.innerHTML = ''; return; }
     const { feature, status } = panelState;
 
-    // Partner highlighting depends on panelState/panelDirection/panelYear,
-    // all of which are already current by the time this runs (selection,
-    // direction toggle, and year toggle all call renderPanelContent()) —
-    // re-applied here so it stays in sync with whichever partners are
-    // about to be drawn as arcs below, in every status branch (a country
-    // with no data should clear any previous country's partner tint too).
-    applyPolygonStyle();
+    cancelAnimationFrame(totalRAF); // it would keep writing to a removed element
+
     const header = `
       <div class="panel-header">
         <div class="panel-title">${flagEmoji(feature)} ${escapeHtml(feature.properties.ADMIN)}</div>
@@ -2120,8 +2306,7 @@
       return;
     }
 
-    const { data } = panelState;
-    const years = Object.keys(data.years).map(Number).sort((a, b) => a - b); // oldest first: left-to-right timeline order
+    const years = panelYears();
     const y = currentPanelYearData();
     const isExport = panelDirection === 'export';
 
@@ -2133,13 +2318,15 @@
     const yearIndex = years.indexOf(Number(panelYear));
     const yearScrubber = `
       <div class="panel-year-row">
+        ${years.length > 1 ? '<button type="button" class="play-toggle" data-action="play"></button>' : ''}
         <span class="panel-year-endpoint">${years[0]}</span>
         <input type="range" class="year-slider" data-action="year-slider"
           min="0" max="${years.length - 1}" step="1"
           value="${yearIndex === -1 ? years.length - 1 : yearIndex}" aria-label="Year">
         <span class="panel-year-endpoint max">${years[years.length - 1]}</span>
       </div>
-      <div class="panel-year-value">${panelYear}${y.provisional ? ' · provisional' : ''}</div>`;
+      <div class="panel-year-value">${yearValueText(y)}</div>
+      <div class="panel-year-note">Not adjusted for inflation</div>`;
 
     const directionToggle = `
       <div class="panel-direction">
@@ -2147,38 +2334,66 @@
         <button data-action="direction" data-direction="import" class="${!isExport ? 'active import' : ''}">Imports</button>
       </div>`;
 
-    const totalUsd = isExport ? y.exports_usd : y.imports_usd;
+    panelEl.innerHTML = header + `
+      <div class="panel-years">${yearScrubber}</div>
+      ${directionToggle}
+      <div class="panel-stat-value"></div>
+      <div class="panel-stats">${statsHtml(y, isExport)}</div>
+      <div class="panel-section">
+        <h4>Top ${isExport ? 'export destinations' : 'import sources'}</h4>
+        <div class="partner-rows">${partnersOf(y, isExport).map(p => partnerRowHtml(p, isExport)).join('')}</div>
+        <div class="panel-concentration">${concentrationText(y, isExport)}</div>
+      </div>
+      <div class="panel-details">${detailsHtml(y, isExport)}</div>`;
+    setTotal(isExport ? y.exports_usd : y.imports_usd, false);
+    updatePlayButton();
+
+    updateArcs(feature, y, isExport);
+  }
+
+  // ---- The pieces of the panel that depend on the year. Shared by
+  // renderPanelContent(), which builds the panel from scratch, and
+  // showYear(), which updates it in place.
+
+  const panelYears = () => Object.keys(panelState.data.years).map(Number).sort((a, b) => a - b); // oldest first: left-to-right timeline order
+  const partnersOf = (y, isExport) => isExport ? y.top_export_partners : y.top_import_partners;
+  const yearValueText = y => `${panelYear}${y.provisional ? ' · provisional' : ''}`;
+
+  function statsHtml(y, isExport) {
     const rank = isExport ? y.rank_exports : y.rank_imports;
     const worldShare = isExport ? y.world_share_exports : y.world_share_imports;
     const balance = y.balance_usd;
-
-    const stats = `
-      <div class="panel-stat-value">${formatUsd(totalUsd)}</div>
+    return `
       <div class="panel-stat-meta">${isExport ? 'exports' : 'imports'} in ${panelYear} &middot; world rank #${rank} &middot; ${formatPct(worldShare)} of world total</div>
       <div class="panel-balance">Trade balance:
         <span class="amt ${balance >= 0 ? 'positive' : 'negative'}">${balance >= 0 ? '+' : ''}${formatUsd(balance)}</span>
       </div>`;
+  }
 
-    const barColor = isExport ? 'var(--export-color)' : 'var(--import-color)';
+  function partnerRowHtml(p, isExport) {
+    const reciprocal = p.their_rank_of_us
+      ? `${flagForIso3(p.iso3)} ranks you #${p.their_rank_of_us} among ${isExport ? 'its suppliers' : 'its customers'}`
+      : '';
+    return `
+      <div class="panel-row" data-iso3="${escapeHtml(p.iso3)}">
+        <div class="rowname"><span>${flagForIso3(p.iso3)} ${escapeHtml(partnerName(p))}</span><span class="val">${formatUsd(p.value_usd)}</span></div>
+        <div class="bar-track"><div class="bar-fill" style="width:${(p.share * 100).toFixed(1)}%;background:var(--${isExport ? 'export' : 'import'}-color)"></div></div>
+        <div class="reciprocal">${reciprocal}</div>
+      </div>`;
+  }
 
-    const partners = isExport ? y.top_export_partners : y.top_import_partners;
-    const partnerRows = partners.map(p => {
-      const reciprocal = p.their_rank_of_us
-        ? `${flagForIso3(p.iso3)} ranks you #${p.their_rank_of_us} among ${isExport ? 'its suppliers' : 'its customers'}`
-        : '';
-      return `
-        <div class="panel-row">
-          <div class="rowname"><span>${flagForIso3(p.iso3)} ${escapeHtml(partnerName(p))}</span><span class="val">${formatUsd(p.value_usd)}</span></div>
-          <div class="bar-track"><div class="bar-fill" style="width:${(p.share * 100).toFixed(1)}%;background:${barColor}"></div></div>
-          ${reciprocal ? `<div class="reciprocal">${reciprocal}</div>` : ''}
-        </div>`;
-    }).join('');
+  function concentrationText(y, isExport) {
+    const share = isExport ? y.concentration.export_partner_top3_share : y.concentration.import_partner_top3_share;
+    return `${formatPct(share)} of ${isExport ? 'exports go to' : 'imports come from'} its top 3 partners.`;
+  }
 
+  // Everything below the partner list.
+  function detailsHtml(y, isExport) {
     const products = isExport ? y.top_export_products : y.top_import_products;
     const productRows = products.map(p => `
       <div class="panel-row">
         <div class="rowname"><span>${emojiForHs2(p.hs2)} ${escapeHtml(p.label)}</span><span class="val">${formatUsd(p.value_usd)}</span></div>
-        <div class="bar-track"><div class="bar-fill" style="width:${(p.share * 100).toFixed(1)}%;background:${barColor}"></div></div>
+        <div class="bar-track"><div class="bar-fill" style="width:${(p.share * 100).toFixed(1)}%;background:var(--${isExport ? 'export' : 'import'}-color)"></div></div>
       </div>`).join('');
 
     const rcaEntries = isExport ? y.specializes_in : y.distinctive_imports;
@@ -2191,38 +2406,198 @@
         </div>
       </div>` : '';
 
-    const concShare = isExport ? y.concentration.export_partner_top3_share : y.concentration.import_partner_top3_share;
-    const concentration = `<div class="panel-concentration">${formatPct(concShare)} of ${isExport ? 'exports go to' : 'imports come from'} its top 3 partners.</div>`;
-
     // Both sources here are trusted (a fixed string / our own pipeline
     // output), not user input — data_note still gets escapeHtml() since
     // it's read from a JSON file rather than written inline, same as any
-    // other value pulled from `data` above.
+    // other value pulled from the trade data.
     const notes = [
       y.provisional
         ? `${panelYear} is the most recent year BACI has &mdash; it&rsquo;s preliminary and may be revised in a future update.`
         : null,
-      data.data_note ? escapeHtml(data.data_note) : null,
+      panelState.data.data_note ? escapeHtml(panelState.data.data_note) : null,
     ].filter(Boolean).map(n => `<div class="panel-note">${n}</div>`).join('');
 
-    panelEl.innerHTML = header + `
-      <div class="panel-years">${yearScrubber}</div>
-      ${directionToggle}
-      ${stats}
-      <div class="panel-section">
-        <h4>Top ${isExport ? 'export destinations' : 'import sources'}</h4>
-        ${partnerRows}
-        ${concentration}
-      </div>
+    return `
       <div class="panel-section">
         <h4>Top ${isExport ? 'exports' : 'imports'} by category</h4>
         ${productRows}
       </div>
       ${rcaSection}
       ${notes}`;
-
-    updateArcs(feature, y, isExport);
   }
+
+  // The headline dollar figure, counting to its new value when animated.
+  let totalShown = 0;
+  let totalRAF = null;
+  function setTotal(target, animate) {
+    const el = panelEl.querySelector('.panel-stat-value');
+    const from = totalShown;
+    const start = performance.now();
+    cancelAnimationFrame(totalRAF);
+    (function step(now) {
+      const t = animate ? Math.min(1, Math.max(0, (now - start) / YEAR_CHANGE_MS)) : 1;
+      totalShown = from + (target - from) * t;
+      el.textContent = formatUsd(totalShown);
+      if (t < 1) totalRAF = requestAnimationFrame(step);
+    })(start);
+  }
+
+  // Swaps the partner list to another year. Animated, a partner that stays
+  // slides from its old place to its new one, a new one fades in, and one
+  // that dropped out fades away where it was.
+  function updatePartnerRows(partners, isExport, animate) {
+    const list = panelEl.querySelector('.partner-rows');
+    list.querySelectorAll('.leaving').forEach(row => row.remove());
+
+    const listTop = list.getBoundingClientRect().top;
+    const oldRows = new Map([...list.children].map(row =>
+      [row.dataset.iso3, { row, top: row.getBoundingClientRect().top - listTop }]));
+
+    const template = document.createElement('template');
+    partners.forEach(p => {
+      template.innerHTML = partnerRowHtml(p, isExport).trim();
+      const fresh = template.content.firstElementChild;
+      const old = oldRows.get(p.iso3);
+      if (!old) { list.append(fresh); return; }
+      // Updated piece by piece, so the row stays the same element.
+      ['.rowname', '.reciprocal'].forEach(part =>
+        old.row.querySelector(part).replaceWith(fresh.querySelector(part)));
+      const bar = old.row.querySelector('.bar-fill');
+      const shownWidth = getComputedStyle(bar).width; // mid-glide, if it's still moving
+      old.row.getAnimations({ subtree: true }).forEach(a => a.cancel());
+      bar.style.width = fresh.querySelector('.bar-fill').style.width;
+      list.append(old.row); // re-appending in order is what re-sorts them
+      // Not a CSS transition: re-appending the row would cut it short. Even
+      // speed over the whole step, so year after year reads as one motion.
+      if (animate) bar.animate([{ width: shownWidth }, { width: bar.style.width }], PLAY_STEP_MS);
+    });
+
+    const current = new Set(partners.map(p => p.iso3));
+    oldRows.forEach(({ row, top }, iso3) => {
+      if (current.has(iso3)) return;
+      if (!animate) { row.remove(); return; }
+      row.classList.add('leaving');
+      row.style.top = `${top}px`;
+      row.animate([{ opacity: 1 }, { opacity: 0 }], { duration: YEAR_CHANGE_MS / 2, fill: 'forwards' })
+        .onfinish = () => row.remove();
+    });
+    if (!animate) return;
+
+    const timing = { duration: YEAR_CHANGE_MS, easing: 'ease-in-out' };
+    [...list.children].forEach(row => {
+      if (row.classList.contains('leaving')) return;
+      const old = oldRows.get(row.dataset.iso3);
+      if (!old) row.animate([{ opacity: 0 }, { opacity: 1 }], timing);
+      else if (old.top !== row.offsetTop) {
+        row.animate([{ transform: `translateY(${old.top - row.offsetTop}px)` }, { transform: 'none' }], timing);
+      }
+    });
+  }
+
+  // Moves the open panel, the arcs and the label to another year, in place.
+  // Nothing is rebuilt, so it's safe mid-drag: replacing the slider would
+  // drop the browser's hold on it.
+  function showYear(year, animate) {
+    panelYear = String(year);
+    const y = currentPanelYearData();
+    const isExport = panelDirection === 'export';
+    if (reducedMotion.matches) animate = false;
+
+    panelEl.querySelector('.year-slider').value = panelYears().indexOf(year);
+    panelEl.querySelector('.panel-year-value').textContent = yearValueText(y);
+    panelEl.querySelector('.panel-stats').innerHTML = statsHtml(y, isExport);
+    panelEl.querySelector('.panel-concentration').textContent = concentrationText(y, isExport);
+    setTotal(isExport ? y.exports_usd : y.imports_usd, animate);
+    updatePartnerRows(partnersOf(y, isExport), isExport, animate);
+    if (!playing) refreshDetails();
+    updateArcs(panelState.feature, y, isExport, animate);
+
+    if (!timelineUsed) {
+      timelineUsed = true;
+      updateLabel(); // makes room for the year, shrinking a long name to fit
+    } else if (selected) {
+      yearTextEl.textContent = panelYear;
+    }
+  }
+
+  function refreshDetails() {
+    panelEl.querySelector('.panel-details').innerHTML =
+      detailsHtml(currentPanelYearData(), panelDirection === 'export');
+  }
+
+  // ---------------------------------------------------------------
+  // Playback. Steps through the selected country's years, one every
+  // PLAY_STEP_MS: YEAR_CHANGE_MS of movement, then a beat to read it.
+  // ---------------------------------------------------------------
+  const PLAY_STEP_MS = 700;
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let playing = false;
+  let playTimer = null;
+  let dragTimer = null;      // pending "the slider has stopped moving"
+  let playFinished = false;  // reached the last year by playing: offer a replay
+  let timelineUsed = false;  // played or dragged since this country opened
+
+  // Drawn rather than typed: iOS shows the ⏸ character as a colour emoji.
+  const PLAY_ICONS = {
+    Play: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2l10 6-10 6z"/></svg>',
+    Pause: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2h3.5v12H3zM9.5 2H13v12H9.5z"/></svg>',
+    Replay: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3V0L3.5 4 8 8V5a4 4 0 1 1-4 4H2a6 6 0 1 0 6-6z"/></svg>',
+  };
+  function updatePlayButton() {
+    const btn = panelEl.querySelector('.play-toggle');
+    if (!btn) return;
+    const action = playing ? 'Pause' : playFinished ? 'Replay' : 'Play';
+    btn.innerHTML = PLAY_ICONS[action];
+    btn.setAttribute('aria-label', `${action} years`);
+  }
+
+  function setPlaying(on) {
+    playing = on;
+    clearTimeout(playTimer);
+    panelEl.classList.toggle('playing', on);
+    clearTimeout(dragTimer);
+    setArcsSolid(on);
+    // A screen reader would otherwise try to read out every year.
+    panelEl.setAttribute('aria-live', on ? 'off' : 'polite');
+    updatePlayButton();
+  }
+
+  function play() {
+    const years = panelYears();
+    const last = years.length - 1;
+    playFinished = false;
+    setPlaying(true);
+
+    const advance = index => {
+      showYear(years[index], true);
+      if (index < last) {
+        playTimer = setTimeout(advance, PLAY_STEP_MS, index + 1);
+      } else {
+        playFinished = true;
+        pause();
+      }
+    };
+    const index = years.indexOf(Number(panelYear));
+    advance(index === last ? 0 : index + 1);
+  }
+
+  // Stops on the year showing, and catches the dimmed sections up with it.
+  function pause() {
+    if (!playing) return;
+    setPlaying(false);
+    refreshDetails();
+  }
+
+  // For when the panel is about to be replaced or closed.
+  function resetPlayback() {
+    setPlaying(false);
+    playFinished = false;
+    timelineUsed = false;
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) pause();
+  });
 
   // Single delegated listener for every button the panel ever renders —
   // simpler than re-binding handlers on every renderPanelContent() call.
@@ -2234,30 +2609,26 @@
     } else if (btn.dataset.action === 'direction') {
       panelDirection = btn.dataset.direction;
       renderPanelContent();
+    } else if (btn.dataset.action === 'play') {
+      if (playing) pause();
+      else play();
     }
   });
 
-  // The year slider needs its own listeners rather than the delegated
-  // click handler above — 'input' event (fires continuously while
-  // dragging, only wired to update the label live). The expensive part
-  // (stats/partners/arcs — renderPanelContent()) is deliberately deferred
-  // to 'change' (fires once, on release): rebuilding the panel's innerHTML
-  // mid-drag would destroy and recreate this very <input>, which drops
-  // the browser's pointer capture on it and breaks the drag gesture.
+  // Dragging the year slider (or using the arrow keys on it) moves
+  // everything live, and takes over from playback.
   panelEl.addEventListener('input', e => {
     const slider = e.target.closest('.year-slider');
     if (!slider || !panelState || panelState.status !== 'ready') return;
-    const years = Object.keys(panelState.data.years).map(Number).sort((a, b) => a - b);
-    const yr = years[Number(slider.value)];
-    const valueEl = panelEl.querySelector('.panel-year-value');
-    if (valueEl) valueEl.textContent = `${yr}${panelState.data.years[yr].provisional ? ' · provisional' : ''}`;
-  });
-  panelEl.addEventListener('change', e => {
-    const slider = e.target.closest('.year-slider');
-    if (!slider || !panelState || panelState.status !== 'ready') return;
-    const years = Object.keys(panelState.data.years).map(Number).sort((a, b) => a - b);
-    panelYear = String(years[Number(slider.value)]);
-    renderPanelContent();
+    const year = panelYears()[Number(slider.value)];
+    if (playing) setPlaying(false);
+    if (playFinished) { playFinished = false; updatePlayButton(); }
+    showYear(year, false);
+    // Solid arcs while dragging too. A timer rather than the 'change'
+    // event, which doesn't fire if the slider is let go where it started.
+    setArcsSolid(true);
+    clearTimeout(dragTimer);
+    dragTimer = setTimeout(setArcsSolid, 500, false);
   });
 
   // By this point both blocking <script src> tags (globe.gl, trade-data.js)
