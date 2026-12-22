@@ -122,7 +122,7 @@ async function forEachLine(filePath, onLine) {
 
 // ---------------------------------------------------------------------
 // Reference data: country codes, HS2 chapter labels (curated), HS4
-// heading labels (derived).
+// heading names (curated).
 // ---------------------------------------------------------------------
 
 // country_codes_V202601.csv ships double-UTF-8-encoded: bytes that should
@@ -232,58 +232,22 @@ async function loadHs2Labels() {
   return map;
 }
 
-// HS4 labels aren't hand-curated (unlike the 90 HS2 chapters) — with
-// ~1,200 headings that's not a reasonable amount to curate by hand, and
-// this callout only ever surfaces a handful of a country's top RCA
-// products, not every heading. Instead: BACI's HS6 descriptions follow a
-// "{shared heading-level term}: {specific detail}" convention (e.g.
-// "Ferro-alloys: ferro-manganese, containing..."), so the text before the
-// first colon is a decent proxy for the heading's own name. Falls back to
-// the full description (trimmed) for the minority of headings that don't
-// split that way (e.g. "840110,Nuclear reactors").
-//
-// That proxy isn't unique, though: ~500 of the 1,230 HS4 headings share
-// their colon-prefix with at least one other heading (e.g. HS4 0302/0304/
-// 0305 — fresh fish, fish fillets, and cured fish — all reduce to plain
-// "Fish"), which shows up as visibly identical chips in the RCA callout
-// when two of a country's top entries collide. Any heading whose naive
-// label isn't unique gets a qualifier appended from the first clause after
-// its own colon (e.g. "Fish, fresh or chilled" vs "Fish, livers"),
-// resolving the visible duplication even though — same caveat as the
-// no-colon fallback above — that clause comes from just the first HS6
-// seen, not necessarily the heading's most representative one.
-async function loadHs4Labels() {
-  const firstDescription = new Map(); // '7202' -> first HS6 description seen
-  await forEachLine(findRefFile(`product_codes_${HS_REVISION}_V`), line => {
-    const [code, description] = parseCsvLine(line);
-    const hs4 = code.slice(0, 4);
-    if (firstDescription.has(hs4)) return; // first HS6 seen per heading wins (file is in ascending code order)
-    firstDescription.set(hs4, description);
-  });
-
-  const prefixOf = description => {
-    const colon = description.indexOf(':');
-    return (colon === -1 ? description : description.slice(0, colon)).trim();
-  };
-  const prefixCounts = new Map();
-  for (const description of firstDescription.values()) {
-    const prefix = prefixOf(description);
-    prefixCounts.set(prefix, (prefixCounts.get(prefix) || 0) + 1);
-  }
-
+// Plain names for the ~1,240 HS4 headings, written by hand in hs4_names.csv.
+// They describe what the whole heading covers. (They used to be cut from the
+// first HS6 description in each heading, which named all frozen fish
+// "Pacific salmon" and all cargo ships "Cruise ships".)
+async function loadHs4Names() {
   const map = new Map(); // '7202' -> 'Ferro-alloys'
-  for (const [hs4, description] of firstDescription) {
-    const prefix = prefixOf(description);
-    let label = prefix;
-    if (prefixCounts.get(prefix) > 1) {
-      const colon = description.indexOf(':');
-      const rest = colon === -1 ? '' : description.slice(colon + 1).trim();
-      const qualifierEnd = rest.search(/[,;(]/);
-      const qualifier = (qualifierEnd === -1 ? rest : rest.slice(0, qualifierEnd)).trim();
-      if (qualifier) label = `${prefix}, ${qualifier}`;
-    }
-    map.set(hs4, label);
-  }
+  await forEachLine(path.join(__dirname, 'hs4_names.csv'), line => {
+    const [hs4, name] = parseCsvLine(line);
+    map.set(hs4, name);
+  });
+  const missing = new Set();
+  await forEachLine(findRefFile(`product_codes_${HS_REVISION}_V`), line => {
+    const hs4 = parseCsvLine(line)[0].slice(0, 4);
+    if (!map.has(hs4)) missing.add(hs4);
+  });
+  if (missing.size) throw new Error(`hs4_names.csv has no name for: ${[...missing].join(', ')}`);
   return map;
 }
 
@@ -361,7 +325,7 @@ async function aggregateYear(file, countryMap) {
 // Turns one year's raw aggregates into the per-country data the UI
 // actually renders. Pure computation, no I/O.
 // ---------------------------------------------------------------------
-function computeYear(provisional, agg, countryMap, hs2Labels, hs4Labels) {
+function computeYear(provisional, agg, countryMap, hs2Labels, hs4Names) {
   const { exportTotal, importTotal, partner, prodHS2Export, prodHS2Import, prodHS4Export, prodHS4Import, worldHS4Export, worldHS4Import, worldExports, worldImports } = agg;
 
   // World rank: every country with any exports/imports that year, sorted desc.
@@ -459,14 +423,25 @@ function computeYear(provisional, agg, countryMap, hs2Labels, hs4Labels) {
     const top3ImportShare = (byImporter.get(code) || []).slice(0, CONCENTRATION_N)
       .reduce((s, e) => s + e.value, 0) / (imports || 1);
 
-    const productEntry = total => e => ({
+    // `inside` says what a category mostly consists of for this country, as
+    // [hs4, share of the category]: the biggest heading if it's at least half,
+    // otherwise the two biggest worth naming ("Other plastic products" tells
+    // nobody anything). Names are in HS4_NAMES (trade-data.js).
+    const insideOf = (hs4ByCountry, hs2, categoryValue) => {
+      const headings = (hs4ByCountry.get(code) || []).filter(e => e.bucket.startsWith(hs2))
+        .map(e => [e.bucket, Math.round(e.value / categoryValue * 100) / 100]);
+      if (headings[0][1] >= 0.5) return headings.slice(0, 1);
+      return headings.filter(([hs4]) => !hs4Names.get(hs4).startsWith('Other ')).slice(0, 2);
+    };
+    const productEntry = (total, hs4ByCountry) => e => ({
       hs2: e.bucket,
       label: hs2Labels.get(e.bucket)?.short_label || e.bucket,
       value_usd: toUsd(e.value),
       share: total ? e.value / total : 0,
+      inside: insideOf(hs4ByCountry, e.bucket, e.value),
     });
-    const exportProducts = (exportProductsByCountry.get(code) || []).slice(0, TOP_PRODUCTS).map(productEntry(exports));
-    const importProducts = (importProductsByCountry.get(code) || []).slice(0, TOP_PRODUCTS).map(productEntry(imports));
+    const exportProducts = (exportProductsByCountry.get(code) || []).slice(0, TOP_PRODUCTS).map(productEntry(exports, hs4ExportByCountry));
+    const importProducts = (importProductsByCountry.get(code) || []).slice(0, TOP_PRODUCTS).map(productEntry(imports, hs4ImportByCountry));
 
     // Revealed comparative advantage, HS4 grain, noise-floored (see
     // RCA_ABS_FLOOR_USD / RCA_REL_FLOOR above). Same formula on the import
@@ -481,14 +456,21 @@ function computeYear(provisional, agg, countryMap, hs2Labels, hs4Labels) {
         const worldShare = worldTotal ? (world.get(e.bucket) || 0) / worldTotal : 0;
         return {
           hs4: e.bucket,
-          label: hs4Labels.get(e.bucket) || e.bucket,
           rca: worldShare ? countryShare / worldShare : 0,
           value_usd: toUsd(e.value),
+          share: countryShare,
+          world_share: world.get(e.bucket) ? e.value / world.get(e.bucket) : 0, // of all trade in this product
         };
       })
       .sort((a, b) => b.rca - a.rca)
       .slice(0, TOP_RCA)
-      .map(e => ({ ...e, rca: Math.round(e.rca * 100) / 100 }));
+      .map(e => ({
+        ...e,
+        rca: Math.round(e.rca * 100) / 100,
+        share: Number(e.share.toPrecision(3)),
+        world_share: Number(e.world_share.toPrecision(3)),
+      }))
+      .filter(e => e.rca > 1); // at or below the world average isn't a specialty
     const specializesIn = rcaList(hs4ExportByCountry, exports, worldHS4Export, worldExports, exportFloor);
     const distinctiveImports = rcaList(hs4ImportByCountry, imports, worldHS4Import, worldImports, importFloor);
 
@@ -520,8 +502,8 @@ function computeYear(provisional, agg, countryMap, hs2Labels, hs4Labels) {
 // ---------------------------------------------------------------------
 async function main() {
   console.log('Loading reference data...');
-  const [{ map: countryMap, excluded }, hs2Labels, hs4Labels] = await Promise.all([
-    loadCountryMap(), loadHs2Labels(), loadHs4Labels(),
+  const [{ map: countryMap, excluded }, hs2Labels, hs4Names] = await Promise.all([
+    loadCountryMap(), loadHs2Labels(), loadHs4Names(),
   ]);
   console.log(`  ${countryMap.size} countries, ${excluded.length} aggregate/unallocated entities excluded from partner breakdowns`);
 
@@ -537,7 +519,7 @@ async function main() {
     const t0 = Date.now();
     const agg = await aggregateYear(file, countryMap);
     console.log(`  aggregated in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
-    const yearData = computeYear(year === maxYear, agg, countryMap, hs2Labels, hs4Labels);
+    const yearData = computeYear(year === maxYear, agg, countryMap, hs2Labels, hs4Names);
     for (const [iso3, { name, dataNote, data }] of yearData) {
       if (!perCountry.has(iso3)) perCountry.set(iso3, { name, dataNote, years: {} });
       perCountry.get(iso3).years[year] = data;
@@ -561,7 +543,7 @@ async function main() {
     writeFileSync(path.join(OUT_DIR, 'countries', `${iso3}.json`), JSON.stringify(record));
     bundle[iso3] = record;
   }
-  writeFileSync(path.join(OUT_DIR, 'trade-data.js'), `window.TRADE_DATA = ${JSON.stringify(bundle)};\n`);
+  writeFileSync(path.join(OUT_DIR, 'trade-data.js'), `window.HS4_NAMES = ${JSON.stringify(Object.fromEntries(hs4Names))};\nwindow.TRADE_DATA = ${JSON.stringify(bundle)};\n`);
 
   writeFileSync(path.join(OUT_DIR, 'meta.json'), JSON.stringify({
     generated_at: new Date().toISOString(),
@@ -569,6 +551,7 @@ async function main() {
     provisional_year: maxYear,
     country_count: perCountry.size,
     excluded_entities: excluded,
+    hs4_names: Object.fromEntries(hs4Names), // the country files give HS4 codes only
   }, null, 2));
 
   console.log(`\nWrote ${perCountry.size} country files + meta.json to ${OUT_DIR}`);

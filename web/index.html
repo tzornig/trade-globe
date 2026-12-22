@@ -637,28 +637,6 @@
   .panel-row .reciprocal { font-size: .68rem; color: var(--hint); margin-top: .22rem; }
   .panel-row .reciprocal:empty { display: none; }
 
-  .panel-chip-row { display: flex; flex-wrap: wrap; gap: .4rem; }
-  .panel-chip {
-    /* An inline element (this is a <span>, for easy inline flow with the
-       trailing .rca figure) whose border spans more than one line renders
-       as a separate rounded box per line instead of one shape around the
-       whole thing — fine at 999px/one line (an ordinary pill), but once a
-       label wraps (see pipeline/build.mjs loadHs4Labels, which shows the
-       full official HS description rather than truncating it) that per-line
-       rounding produces a lumpy, bulging outline. inline-block makes it one
-       box regardless of how many lines the text takes; a fixed, much
-       smaller radius keeps that box looking like a rounded card rather than
-       a stadium-shaped pill stretched over several lines. */
-    display: inline-block;
-    font-size: .76rem;
-    padding: .3rem .6rem;
-    border-radius: .6rem;
-    border: 1px solid var(--border);
-    max-width: 100%;
-    overflow-wrap: break-word;
-  }
-  .panel-chip .rca { color: var(--hint); font-size: .68rem; margin-left: .3rem; }
-
   .panel-concentration { font-size: .78rem; color: var(--hint); margin-top: .4rem; }
 
   .panel-note {
@@ -1946,6 +1924,7 @@
   // "error" state rather than "empty" — the latter specifically means "a
   // real country BACI doesn't separately report", which this isn't.
   const TRADE_DATA = window.TRADE_DATA || null;
+  const HS4_NAMES = window.HS4_NAMES || {}; // '1201' -> 'Soybeans'
   if (!TRADE_DATA) console.warn('window.TRADE_DATA is missing — run `node pipeline/build.mjs` to generate build/trade-data.js');
 
   function flagForIso3(iso3) {
@@ -2444,6 +2423,30 @@
     return `${formatPct(share)} of ${isExport ? 'exports go to' : 'imports come from'} its top 3 partners.`;
   }
 
+  // A product name in the middle of a sentence: "crude oil", but still
+  // "T-shirts & vests", "PVC" and "Christmas & party decorations".
+  const midSentence = name => /^([A-Z][A-Z-]|Christmas)/.test(name) ? name : name[0].toLowerCase() + name.slice(1);
+
+  // What a category consists of for this country: "mostly crude oil".
+  function insideText(p) {
+    const names = p.inside.map(([hs4]) => midSentence(HS4_NAMES[hs4]));
+    if (p.hs2 === '99' || !names.length) return '';
+    const share = p.inside[0][1];
+    if (share >= .9) return `almost all ${names[0]}`;
+    if (share >= .5) return `mostly ${names[0]}`;
+    return `including ${names.join(' and ')}`;
+  }
+
+  // Share of the world's trade in a product, or, where that's too small to
+  // mean much, how much of the country's own trade the product makes up.
+  function standoutText(s, isExport) {
+    const trade = isExport ? 'exports' : 'imports';
+    const pct = v => v >= .01 ? `${Math.round(v * 100)}%` : formatPct(v);
+    return s.world_share >= .01
+      ? `${pct(s.world_share)} of the world&rsquo;s ${trade}`
+      : `${pct(s.share)} of its own ${trade}`;
+  }
+
   // Everything below the partner list.
   function detailsHtml(y, isExport) {
     const products = isExport ? y.top_export_products : y.top_import_products;
@@ -2451,16 +2454,19 @@
       <div class="panel-row">
         <div class="rowname"><span>${emojiForHs2(p.hs2)} ${escapeHtml(p.label)}</span><span class="val">${formatUsd(p.value_usd)}</span></div>
         <div class="bar-track"><div class="bar-fill" style="width:${(p.share * 100).toFixed(1)}%;background:var(--${isExport ? 'export' : 'import'}-color)"></div></div>
+        <div class="reciprocal">${escapeHtml(insideText(p))}</div>
       </div>`).join('');
 
     const rcaEntries = isExport ? y.specializes_in : y.distinctive_imports;
     const rcaSection = rcaEntries.length ? `
       <div class="panel-section">
-        <h4>Distinctively ${isExport ? 'exports' : 'imports'}</h4>
-        <div class="subtext">Products this country ${isExport ? 'exports' : 'imports'} at a far higher share than the rest of the world does &mdash; not just what it ${isExport ? 'sells' : 'buys'} the most of.</div>
-        <div class="panel-chip-row">
-          ${rcaEntries.map(s => `<span class="panel-chip">${escapeHtml(s.label)}<span class="rca">${s.rca.toFixed(1)}&times;</span></span>`).join('')}
-        </div>
+        <h4>Stands out for ${isExport ? 'selling' : 'buying'}</h4>
+        <div class="subtext">Products that make up an unusually large part of what it ${isExport ? 'exports' : 'imports'}, compared with the rest of the world.</div>
+        ${rcaEntries.map(s => `
+          <div class="panel-row">
+            <div class="rowname"><span>${emojiForHs2(s.hs4.slice(0, 2))} ${escapeHtml(HS4_NAMES[s.hs4])}</span></div>
+            <div class="reciprocal">${standoutText(s, isExport)}</div>
+          </div>`).join('')}
       </div>` : '';
 
     // Both sources here are trusted (a fixed string / our own pipeline

@@ -9,7 +9,7 @@ Pick a country, by clicking it or searching for it, to see:
 - its total exports or imports, world rank and world share, year by year
 - its top 8 trading partners, drawn as arcs on the globe, each with the partner's own ranking of it
 - its biggest product categories (HS2 chapters)
-- what it *distinctively* exports or imports: revealed comparative advantage at the HS4 product level
+- what it stands out for selling or buying: the products with the highest revealed comparative advantage (HS4 level)
 - how concentrated its trade is in its top 3 partners
 
 A slider moves through all 30 years. Arc thickness can show each partner's share of that country's trade, or the dollar value on one scale shared by every country, so a giant economy and a small one can be compared directly.
@@ -17,6 +17,7 @@ A slider moves through all 30 years. Arc thickness can show each partner's share
 ## How it's built
 
 - **`pipeline/build.mjs`**: a Node script that streams the raw BACI CSVs (about 8GB, one row per exporter × importer × HS6 product × year) and reduces them to a small summary per country and year.
+- **`pipeline/hs2_labels.csv`** and **`pipeline/hs4_names.csv`**: hand-written plain names for the product categories.
 - **`build/`**: the pipeline's output, committed so the site needs no build step to run.
 - **`web/index.html`**: the whole front end, built on [globe.gl](https://github.com/vasturiano/globe.gl) and [Natural Earth](https://www.naturalearthdata.com/) country shapes.
 
