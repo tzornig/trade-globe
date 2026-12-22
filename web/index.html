@@ -8,8 +8,24 @@
 <meta property="og:type" content="website">
 <meta property="og:title" content="Trade Globe">
 <meta property="og:description" content="An interactive 3D globe of world trade: pick a country to see who it sells to and buys from, what it trades, and how that changed from 1995 to 2024. Built on CEPII's BACI dataset.">
+<meta property="og:image" content="https://tzornig.github.io/trade-globe/web/preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A globe with arcs running from Brazil to its largest trading partners.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="theme-color" content="#0B1417">
 
 <script>
+  // Tints the phone browser's own bar to match the page. The two values
+  // repeat --bg from the stylesheet below, which hasn't loaded yet the
+  // first time this runs.
+  function updateThemeColorMeta(theme) {
+    document.querySelector('meta[name="theme-color"]')
+      .setAttribute('content', theme === 'dark' ? '#0B1417' : '#F4EEE1');
+  }
+
   // Decide light/dark before anything paints, so there's no flash of the
   // wrong theme. A saved choice wins, then the OS preference, then dark.
   (function () {
@@ -26,6 +42,7 @@
     }
 
     document.documentElement.setAttribute('data-theme', theme);
+    updateThemeColorMeta(theme);
   })();
 </script>
 
@@ -826,6 +843,7 @@
 
   function setTheme(theme) {
     document.documentElement.setAttribute('data-theme', theme);
+    updateThemeColorMeta(theme);
     try { localStorage.setItem('trade-globe-theme', theme); } catch (e) {}
     updateToggleButton(theme);
 
@@ -1833,6 +1851,24 @@
     return f ? flagEmoji(f) : '';
   }
 
+  // BACI has its own country names ("Rep. of Korea", "Viet Nam"), so a
+  // partner row shows the globe's name instead, matching search and the
+  // panel title. Two kinds of partner keep BACI's name, tidied up:
+  // - Former territories, which BACI marks "Sudan (...2011)". Their figures
+  //   cover a different area from today's country, so the label says so.
+  // - Places with no shape on the globe, which BACI abbreviates ("Cayman
+  //   Isds").
+  function partnerName(partner) {
+    const feature = iso3ToFeature.get(partner.iso3);
+    const isFormer = /\(\.\.\.\d{4}\)/.test(partner.name);
+    if (feature && !isFormer) return feature.properties.ADMIN;
+    return partner.name
+      .replace(/\(\.\.\.(\d{4})\)/, '(until $1)')
+      .replace(/\bIsds\b/, 'Islands')
+      .replace(/^Br\. /, 'British ')
+      .replace(/^N\. /, 'Northern ');
+  }
+
   // One emoji per BACI HS2 chapter, for the "Top exports/imports by
   // category" rows. Picked by hand (see hs2_labels.csv for the official
   // titles) — chapters 50-63 (textiles) and 72-83 (base metals) reuse a
@@ -2141,7 +2177,7 @@
         : '';
       return `
         <div class="panel-row">
-          <div class="rowname"><span>${flagForIso3(p.iso3)} ${escapeHtml(p.name)}</span><span class="val">${formatUsd(p.value_usd)}</span></div>
+          <div class="rowname"><span>${flagForIso3(p.iso3)} ${escapeHtml(partnerName(p))}</span><span class="val">${formatUsd(p.value_usd)}</span></div>
           <div class="bar-track"><div class="bar-fill" style="width:${(p.share * 100).toFixed(1)}%;background:${barColor}"></div></div>
           ${reciprocal ? `<div class="reciprocal">${reciprocal}</div>` : ''}
         </div>`;
@@ -2309,7 +2345,12 @@
       // Republic of Tanzania" or "Republic of Serbia" everywhere the label
       // shows up (globe label, search, panel title) reads as needlessly
       // formal — so those get shortened in place, once, right after load.
-      const SHORT_NAMES = { TZA: 'Tanzania', SRB: 'Serbia' };
+      const SHORT_NAMES = {
+        TZA: 'Tanzania', SRB: 'Serbia', USA: 'United States',
+        HKG: 'Hong Kong', MAC: 'Macao', SWZ: 'Eswatini',
+        // Not a shortening: the 110m shapes predate the country's 2019 renaming.
+        MKD: 'North Macedonia',
+      };
       countries.forEach(f => {
         const short = SHORT_NAMES[featureCode(f)];
         if (short) f.properties.ADMIN = short;
