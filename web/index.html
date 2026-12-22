@@ -108,20 +108,6 @@
     font-family: "Sora", "Helvetica Neue", Arial, sans-serif;
   }
 
-  /* Cross-fades the page chrome's colours when the theme toggle flips,
-     instead of the custom properties above swapping instantly — a hard cut
-     between the light and dark palettes across the whole screen reads as a
-     strobe if the toggle gets clicked a few times quickly. The globe itself
-     (land, borders, ocean, atmosphere, background, arcs) isn't CSS-driven,
-     so it's cross-faded separately in JS, on the same 320ms schedule — see
-     crossfadeThemeColors() below. #trade-panel gets the same treatment
-     folded into its own transition list further down, since a second rule
-     here would just lose to it on cascade order. */
-  html, body, #readout, #theme-toggle, #stroke-mode-toggle, #flip-toggle, #country-search,
-  #search-results-wrap, .panel-close, #brand, #credit {
-    transition: background-color 320ms ease, border-color 320ms ease, color 320ms ease;
-  }
-
   /* This empty div is where the globe gets drawn. */
   #globe { width: 100vw; height: 100vh; }
 
@@ -392,8 +378,7 @@
     opacity: 0;
     transform: translateY(-6px);
     pointer-events: none;
-    transition: opacity 180ms, transform 180ms,
-      background-color 320ms ease, border-color 320ms ease, color 320ms ease;
+    transition: opacity 180ms, transform 180ms;
     scrollbar-width: thin;
     scrollbar-color: var(--border) transparent;
   }
@@ -784,21 +769,30 @@
   // Theme. Colours themselves live in the CSS custom properties above;
   // this just reads them so the JS (globe.gl / three.js) can use them too.
   // ---------------------------------------------------------------
+  const COLOR_TOKENS = {
+    bg: '--bg',
+    ocean: '--ocean',
+    land: '--land',
+    landHover: '--land-hover',
+    landPartner: '--land-partner',
+    border: '--border',
+    borderHover: '--border-hover',
+    atmosphere: '--atmosphere',
+    exportColor: '--export-color',
+    importColor: '--import-color',
+    // Only used by the page chrome, not the globe, but listed here so the
+    // theme fade carries them along with everything else.
+    text: '--text',
+    hint: '--hint',
+    panelBg: '--panel-bg',
+    barTrack: '--bar-track',
+    negative: '--negative',
+  };
+  const COLOR_KEYS = Object.keys(COLOR_TOKENS);
   const readColors = () => {
     const css = getComputedStyle(document.documentElement);
-    const val = name => css.getPropertyValue(name).trim();
-    return {
-      bg: val('--bg'),
-      ocean: val('--ocean'),
-      land: val('--land'),
-      landHover: val('--land-hover'),
-      landPartner: val('--land-partner'),
-      border: val('--border'),
-      borderHover: val('--border-hover'),
-      atmosphere: val('--atmosphere'),
-      exportColor: val('--export-color'),
-      importColor: val('--import-color'),
-    };
+    return Object.fromEntries(
+      COLOR_KEYS.map(k => [k, css.getPropertyValue(COLOR_TOKENS[k]).trim()]));
   };
 
   let colors = readColors();
@@ -847,17 +841,7 @@
     try { localStorage.setItem('trade-globe-theme', theme); } catch (e) {}
     updateToggleButton(theme);
 
-    // The globe may not exist yet (still loading country shapes) — the CSS
-    // vars (and the transitions on them, see the stylesheet above) still
-    // take effect on their own in that case, nothing more to do.
-    if (!globe) return;
-
-    // Everything the globe itself paints with — land, borders, ocean,
-    // atmosphere, background, arcs — is a one-shot property write with no
-    // transition of its own, unlike the CSS-driven chrome. crossfadeThemeColors()
-    // fades all of it by hand, in lockstep, so land doesn't snap to the new
-    // theme instantly while the ocean/background drift in afterwards.
-    crossfadeThemeColors(readColors());
+    crossfadeThemeColors();
   }
 
   toggleBtn.addEventListener('click', () => {
@@ -1245,21 +1229,21 @@
   // peakAlpha — a partner country easing a bit closer to how opaque the
   // selected country's own highlight is, not toward a different colour.
   function rippledColor(liveRgb, intensity, peakAlpha) {
-    if (intensity <= 0) return colorToCss(liveRgb);
-    const a = liveRgb.a + (peakAlpha - liveRgb.a) * intensity;
-    return colorToCss({ r: liveRgb.r, g: liveRgb.g, b: liveRgb.b, a });
+    if (intensity <= 0) return liveRgb;
+    return { ...liveRgb, a: liveRgb.a + (peakAlpha - liveRgb.a) * intensity };
   }
 
-  // Unlike the theme fade's applyPolygonStyle()-per-frame loop (a one-off
-  // ~320ms animation), this one keeps running for as long as a panel stays
-  // open — so it's throttled well below 60fps. The pulse itself is slow
+  // Unlike the theme fade (a brief one-off), this loop keeps running for as
+  // long as a panel stays open, and each tick goes through globe.gl's own
+  // update — so it's throttled well below 60fps. The pulse itself is slow
   // (RIPPLE_PULSE_MS wide, 1600ms), so sampling this coarsely still reads
   // as smooth.
   const RIPPLE_SAMPLE_MS = 50;
   let lastRippleSample = 0;
 
   function rippleStep(now) {
-    if (now - lastRippleSample >= RIPPLE_SAMPLE_MS) {
+    // A theme fade repaints every polygon on every frame, ripple included.
+    if (themeFadeRAF === null && now - lastRippleSample >= RIPPLE_SAMPLE_MS) {
       lastRippleSample = now;
       applyRippleTick();
     }
@@ -1273,8 +1257,8 @@
     rippleTargets = targets;
     if (!targets.size) { stopRippleLoop(); return; }
     // three-globe eases every polygonCapColor push over POLYGON_TRANSITION_MS
-    // (180ms) by default — exactly the trap crossfadeThemeColors() above
-    // already has to route around: our own rippleIntensityAt() envelope is
+    // (180ms) by default, which gets in the way here: our own
+    // rippleIntensityAt() envelope is
     // already the animation, called every RIPPLE_SAMPLE_MS, so a 180ms tween
     // chasing each of *those* pushes just perpetually restarts before it
     // ever lands, smearing the pulse to nothing and — worse — delaying an
@@ -1305,15 +1289,16 @@
     stopRippleLoop();
   }
 
-  // Shared by applyPolygonStyle() (the real thing) and the ripple tick (just
-  // the colour, see below) so the two can't drift out of sync on what a
-  // rippling polygon is supposed to look like.
+  // Shared by applyPolygonStyle() (the real thing), the ripple tick (just
+  // the colour, see below) and the theme fade, so they can't drift out of
+  // sync on what a rippling polygon is supposed to look like. Returns
+  // {r, g, b, a}; globe.gl's accessors want colorToCss() around it.
   function capColorFor(d, active, partners, rippleIntensity) {
     if (d === active) {
       // No brighter tier above landHover to ease toward (it's already the
       // selection highlight) — peaks at fully opaque instead, the same
       // colour just momentarily more solid.
-      return rippleTargets.has(d) ? rippledColor(liveColors.landHover, rippleIntensity, 1) : colors.landHover;
+      return rippleTargets.has(d) ? rippledColor(liveColors.landHover, rippleIntensity, 1) : liveColors.landHover;
     }
     if (partners.has(d)) {
       // Eases toward landHover's alpha but must never actually reach it —
@@ -1321,14 +1306,14 @@
       // this only closes PARTNER_RIPPLE_APPROACH of the gap, leaving a
       // buffer of visibly lower opacity at the very peak of the pulse.
       const peak = liveColors.landPartner.a + (liveColors.landHover.a - liveColors.landPartner.a) * PARTNER_RIPPLE_APPROACH;
-      return rippleTargets.has(d) ? rippledColor(liveColors.landPartner, rippleIntensity, peak) : colors.landPartner;
+      return rippleTargets.has(d) ? rippledColor(liveColors.landPartner, rippleIntensity, peak) : liveColors.landPartner;
     }
-    return colors.land;
+    return liveColors.land;
   }
 
   // Re-applies the hover/selection-dependent polygon styling. Called on
-  // hover changes, search selection, and theme changes, since globe.gl only
-  // recomputes colours when the accessor is re-declared. Deliberately *not*
+  // hover changes and search selection, since globe.gl only recomputes
+  // colours when the accessor is re-declared. Deliberately *not*
   // called on every ripple frame — see applyRippleTick() below.
   function applyPolygonStyle() {
     const active = activeFeature();
@@ -1336,7 +1321,7 @@
     const rippleIntensity = rippleTargets.size ? rippleIntensityAt(performance.now() - rippleStartTime) : 0;
     globe
       .polygonAltitude(d => (d === active ? 0.012 : 0.006))
-      .polygonCapColor(d => capColorFor(d, active, partners, rippleIntensity))
+      .polygonCapColor(d => colorToCss(capColorFor(d, active, partners, rippleIntensity)))
       .polygonStrokeColor(d => (d === active ? colors.borderHover : colors.border));
   }
 
@@ -1350,27 +1335,18 @@
     const active = activeFeature();
     const partners = partnerFeatures();
     const rippleIntensity = rippleIntensityAt(performance.now() - rippleStartTime);
-    globe.polygonCapColor(d => capColorFor(d, active, partners, rippleIntensity));
-  }
-
-  // Pushes background/ocean/atmosphere colours straight onto the globe —
-  // no transition of its own, unlike the CSS-driven chrome. Used both to
-  // set them outright (below) and, one interpolated step at a time, by
-  // crossfadeThemeColors() further down.
-  function paintGlobeColors(c) {
-    globe.backgroundColor(c.bg).atmosphereColor(c.atmosphere);
-    globe.globeMaterial().color.set(c.ocean);
+    globe.polygonCapColor(d => colorToCss(capColorFor(d, active, partners, rippleIntensity)));
   }
 
   // Reads the CSS custom properties and pushes them into the globe outright
   // (no fade) — only ever called once, at startup, before there's anything
   // on screen yet to flash. The theme toggle goes through crossfadeThemeColors()
-  // instead; see setTheme() above.
+  // instead.
   function applyGlobeColors() {
     colors = readColors();
-    paintGlobeColors(colors);
-    liveColors = {};
-    COLOR_KEYS.forEach(k => { liveColors[k] = parseColor(colors[k]); });
+    liveColors = parseColors(colors);
+    globe.backgroundColor(colors.bg).atmosphereColor(colors.atmosphere);
+    globe.globeMaterial().color.set(colors.ocean);
     applyPolygonStyle();
     // The arcs' colour comes from these same CSS vars — repaint them too
     // so flipping the theme mid-panel doesn't leave stale-coloured arcs.
@@ -1379,77 +1355,92 @@
     }
   }
 
-  // Every colour token the globe itself paints with — as opposed to the CSS
-  // chrome (panel, search box, toggle...), which fades on its own via the
-  // `transition` rules in the stylesheet above. Listed once so
-  // crossfadeThemeColors() below can fade all of them in one RAF loop
-  // instead of hand-rolling a separate interpolation per field, which is
-  // what let land/border/arc colours snap instantly while only the globe's
-  // own bg/ocean/atmosphere used to fade — the CSS chrome, the globe, and
-  // the land were all changing on different schedules.
-  const COLOR_KEYS = [
-    'bg', 'ocean', 'atmosphere',
-    'land', 'landHover', 'landPartner', 'border', 'borderHover',
-    'exportColor', 'importColor',
-  ];
-
-  // These colours (unlike the CSS chrome) are one-shot property writes with
-  // no transition of their own — this fades all of them by hand, in
-  // lockstep, over THEME_FADE_MS, so nothing flips ahead of the rest.
-  // `liveColors` tracks the actual colours currently on screen (not just
-  // the theme's resolved target), so a second toggle mid-fade continues
-  // smoothly from wherever the screen currently is instead of jumping back
-  // to the last target.
-  let liveColors = null;
+  // The colours on screen right now, as {r, g, b, a}. Mid-fade these are
+  // the in-between values, so toggling again continues smoothly from
+  // whatever is showing instead of jumping.
+  const parseColors = css => Object.fromEntries(COLOR_KEYS.map(k => [k, parseColor(css[k])]));
+  let liveColors = parseColors(colors);
   let themeFadeRAF = null;
-  const THEME_FADE_MS = 320;
+  const THEME_FADE_MS = 600;
 
-  // Polygons and arcs also have their own built-in transitions (see
-  // polygonsTransitionDuration/arcsTransitionDuration below) — normally
-  // handy (a country lifting smoothly on hover, an arc easing in on
-  // selection) but actively wrong here: every one of the ~20 accessor
-  // pushes a fade makes across THEME_FADE_MS would queue *through* that
-  // transition too, chasing an already-moving target instead of landing
-  // where it's told, which visibly lags a beat behind and only catches up
-  // once the fade stops calling it. Zeroing both out for the fade's
-  // duration makes every push land immediately, so our own step() below is
-  // the only thing animating anything.
+  // How long globe.gl eases a polygon's height (hover) and an arc's shape.
   const POLYGON_TRANSITION_MS = 180;
   const ARC_TRANSITION_MS = 300;
 
-  function crossfadeThemeColors(toColorsCss) {
-    const target = {};
-    COLOR_KEYS.forEach(k => { target[k] = parseColor(toColorsCss[k]); });
-    const from = liveColors || target;
-    if (themeFadeRAF) cancelAnimationFrame(themeFadeRAF);
+  // Paints liveColors straight onto the three.js materials globe.gl already
+  // made. Going through its setters instead (atmosphereColor(),
+  // polygonCapColor(), arcColor()...) costs most of a 60fps frame: each
+  // call re-processes every polygon, and changing the atmosphere's colour
+  // deletes the glow and builds a new one. That's fine once, but not on
+  // every frame of a fade. The __ fields are three-globe internals, safe to
+  // rely on because its version is pinned in the script tag above.
+  function paintGlobeDirect() {
+    const setColor = (target, c) => target.setRGB(c.r / 255, c.g / 255, c.b / 255, 'srgb');
+    const setMaterial = (material, c) => {
+      setColor(material.color, c);
+      material.opacity = c.a;
+      material.transparent = c.a < 1;
+    };
+
+    const active = activeFeature();
+    const partners = partnerFeatures();
+    const rippleIntensity = rippleTargets.size ? rippleIntensityAt(performance.now() - rippleStartTime) : 0;
+    const arcColor = panelDirection === 'export' ? liveColors.exportColor : liveColors.importColor;
+
+    const ocean = globe.globeMaterial().color;
+    globe.renderer().setClearColor(setColor(ocean.clone(), liveColors.bg), 1);
+    setColor(ocean, liveColors.ocean);
+
+    globe.scene().traverse(obj => {
+      if (obj.__globeObjType === 'polygon') {
+        const feature = obj.__data.data;
+        setMaterial(obj.__defaultCapMaterial, capColorFor(feature, active, partners, rippleIntensity));
+        setMaterial(obj.children[1].material, feature === active ? liveColors.borderHover : liveColors.border);
+      } else if (obj.__globeObjType === 'atmosphere') {
+        setColor(obj.material.uniforms.color.value, liveColors.atmosphere);
+      } else if (obj.__globeObjType === 'arc') {
+        // An arc's colour is stored per vertex, as plain 0-1 sRGB values.
+        const attribute = obj.children[0]?.geometry.getAttribute('color');
+        if (!attribute) return;
+        const rgba = [arcColor.r / 255, arcColor.g / 255, arcColor.b / 255, arcColor.a];
+        for (let i = 0; i < attribute.array.length; i++) attribute.array[i] = rgba[i % 4];
+        attribute.needsUpdate = true;
+      }
+    });
+  }
+
+  // Fades the whole page from the colours showing now to the theme just set
+  // on <html>. One loop drives everything: each frame's in-between colours
+  // go to the globe's materials and, as inline overrides of the CSS custom
+  // properties, to the page chrome. So every element moves together, and
+  // nothing needs a colour `transition` of its own (which would lag behind).
+  function crossfadeThemeColors() {
+    const root = document.documentElement;
+    const clearOverrides = () => COLOR_KEYS.forEach(k => root.style.removeProperty(COLOR_TOKENS[k]));
+
+    if (themeFadeRAF !== null) cancelAnimationFrame(themeFadeRAF);
+    clearOverrides(); // so readColors() sees the new theme, not a half-done fade
+    const targetCss = readColors();
+    const from = liveColors;
+    const target = parseColors(targetCss);
     const start = performance.now();
 
-    globe.polygonsTransitionDuration(0);
-    globe.arcsTransitionDuration(0);
-
     (function step(now) {
-      const t = Math.min(1, (now - start) / THEME_FADE_MS);
-      const frame = {};
-      liveColors = {};
-      COLOR_KEYS.forEach(k => {
-        liveColors[k] = mixColor(from[k], target[k], t);
-        frame[k] = colorToCss(liveColors[k]);
-      });
+      const t = Math.min(1, Math.max(0, (now - start) / THEME_FADE_MS));
+      const eased = t * t * (3 - 2 * t); // gentle start and stop
+      liveColors = t < 1
+        ? Object.fromEntries(COLOR_KEYS.map(k => [k, mixColor(from[k], target[k], eased)]))
+        : target;
+      colors = t < 1
+        ? Object.fromEntries(COLOR_KEYS.map(k => [k, colorToCss(liveColors[k])]))
+        : targetCss;
 
-      paintGlobeColors(frame);
-      colors = frame;
-      applyPolygonStyle();
-      if (panelState && panelState.status === 'ready') {
-        globe.arcColor(() => (panelDirection === 'export' ? colors.exportColor : colors.importColor));
-      }
+      if (t < 1) COLOR_KEYS.forEach(k => root.style.setProperty(COLOR_TOKENS[k], colors[k]));
+      else clearOverrides();
+      // The globe may still be loading; applyGlobeColors() paints it then.
+      if (globe) paintGlobeDirect();
 
-      if (t < 1) {
-        themeFadeRAF = requestAnimationFrame(step);
-      } else {
-        themeFadeRAF = null;
-        globe.polygonsTransitionDuration(POLYGON_TRANSITION_MS);
-        globe.arcsTransitionDuration(ARC_TRANSITION_MS);
-      }
+      themeFadeRAF = t < 1 ? requestAnimationFrame(step) : null;
     })(start);
   }
 
@@ -2390,7 +2381,9 @@
         // all; it just sits there coloured like any other unselected
         // country (see applyPolygonStyle()'s default branch).
         .polygonsData(backgroundFeature ? countries.concat([backgroundFeature]) : countries)
-        .polygonSideColor(() => 'rgba(0, 0, 0, 0)')
+        // No side walls at all. A transparent colour would look the same
+        // but still get drawn, for every country, on every frame.
+        .polygonSideColor(() => null)
         .polygonsTransitionDuration(POLYGON_TRANSITION_MS)
 
         // Fires whenever the mouse moves onto or off a country.
@@ -2452,6 +2445,23 @@
         backgroundFeature.__threeObjPolygon.traverse(obj => { obj.raycast = () => {}; });
       };
       excludeAntarcticaFromRaycasting();
+
+      // three.js draws a see-through, double-sided material twice (back
+      // faces, then front) and redoes its setup for each pass. With ~360
+      // land shapes that ate most of a 60fps frame, even with nothing
+      // moving. The backs of these shapes are never visible (the ocean
+      // sphere is in the way), so one pass looks identical. Same retry as
+      // above: the meshes may not exist until globe.gl's next tick.
+      const drawLandInOnePass = (framesLeft = 30) => {
+        let found = false;
+        globe.scene().traverse(obj => {
+          if (obj.__globeObjType !== 'polygon') return;
+          found = true;
+          obj.__defaultCapMaterial.forceSinglePass = true;
+        });
+        if (!found && framesLeft > 0) requestAnimationFrame(() => drawLandInOnePass(framesLeft - 1));
+      };
+      drawLandInOnePass();
 
       // Colours (background, atmosphere, ocean material, land/border) all
       // come from the current theme's CSS custom properties.
