@@ -160,6 +160,14 @@
     text-transform: uppercase;
   }
 
+  /* What to do first. Gone once a country is open. */
+  #readout .prompt {
+    font-size: 1rem;
+    font-weight: 600;
+    margin-bottom: .2rem;
+  }
+  body:has(#trade-panel.visible) #readout .prompt { display: none; }
+
   /* Data credit, bottom right. CEPII publishes BACI under the Etalab Open
      Licence 2.0, whose one real condition is naming the source — so this
      has to stay visible on the public page, not just in the repo. It sits
@@ -196,7 +204,7 @@
     place-items: center;
     border-radius: 50%;
     border: 1px solid var(--border);
-    background: transparent;
+    background: var(--panel-bg);  /* stays readable over any country */
     color: var(--hint);
     font-size: 1.25rem;
     line-height: 1;
@@ -208,17 +216,17 @@
     outline-offset: 2px;
   }
 
-  /* Arc-thickness mode switch, stacked under the theme toggle. Text-based
-     rather than an icon — "which trade direction is thicker and why" isn't
-     something a single glyph reads as clearly as the sun/moon does. */
-  #stroke-mode-toggle {
+  /* Two text pills stacked under the theme toggle: the globe-orientation
+     flip, then the arc-thickness mode. Thickness goes last because it only
+     shows while a country is open: with no lines on the globe it has
+     nothing to act on, and leaving from the end of the stack moves nothing. */
+  #flip-toggle, #stroke-mode-toggle {
     position: fixed;
-    top: 4.75rem;
     right: 1.5rem;
     padding: .5rem .9rem;
     border-radius: 999px;
     border: 1px solid var(--border);
-    background: transparent;
+    background: var(--panel-bg);
     color: var(--hint);
     font: inherit;
     font-size: .78rem;
@@ -227,32 +235,22 @@
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
   }
-  #stroke-mode-toggle:focus-visible {
+  #flip-toggle { top: 4.75rem; }
+  #stroke-mode-toggle { top: 7.4rem; }
+  body:not(:has(#trade-panel.visible)) #stroke-mode-toggle { visibility: hidden; }
+  #flip-toggle:focus-visible, #stroke-mode-toggle:focus-visible {
     outline: 2px solid var(--border-hover);
     outline-offset: 2px;
   }
 
-  /* Globe-orientation flip, stacked under the arc-thickness toggle — same
-     pill styling, same .5rem gap pattern as the one above it. */
-  #flip-toggle {
-    position: fixed;
-    top: 7.4rem;
-    right: 1.5rem;
-    padding: .5rem .9rem;
-    border-radius: 999px;
-    border: 1px solid var(--border);
-    background: transparent;
-    color: var(--hint);
-    font: inherit;
-    font-size: .78rem;
-    letter-spacing: .01em;
-    white-space: nowrap;
-    cursor: pointer;
-    -webkit-tap-highlight-color: transparent;
-  }
-  #flip-toggle:focus-visible {
-    outline: 2px solid var(--border-hover);
-    outline-offset: 2px;
+  /* The trade panel opens on top of this column, so the controls step out
+     to its left (its 23rem width plus a 1rem gap). Only where there's room
+     beside the search box. */
+  @media (min-width: 56rem) {
+    #theme-toggle, #flip-toggle, #stroke-mode-toggle { transition: transform 180ms; }
+    body:has(#trade-panel.visible) :is(#theme-toggle, #flip-toggle, #stroke-mode-toggle) {
+      transform: translateX(-24rem);
+    }
   }
 
   /* Country search, top left — mirrors the theme toggle on the right. */
@@ -263,28 +261,41 @@
     width: 16rem;
     max-width: calc(100vw - 3rem);
   }
-  /* Placeholder wordmark, sitting above the search box until there's a
-     real logo — deliberately faint (low opacity, not a dim colour) so it
-     reads as quiet branding rather than another piece of UI competing
-     with the search box right below it. font-weight/letter-spacing match
-     the other Sora headings (.panel-title, #readout .name) so it doesn't
-     read as a one-off. */
+  /* The site's name, above the search box. A step quieter than the search
+     field below it. font-weight/letter-spacing match the other Sora headings
+     (.panel-title, #readout .name) so it doesn't read as a one-off. */
   #brand {
     margin-bottom: .6rem;
     font-size: 1.2rem;
     font-weight: 700;
     letter-spacing: -.02em;
     color: var(--text);
-    opacity: .38;
+    opacity: .8;
     user-select: none;
+  }
+  /* A filled field with a magnifier, so it reads as somewhere to type and
+     not as another outlined button like the ones on the right. */
+  #search-field { position: relative; }
+  #search-field svg {
+    position: absolute;
+    left: .95rem;
+    top: 50%;
+    width: 1rem;
+    height: 1rem;
+    transform: translateY(-50%);
+    fill: none;
+    stroke: var(--text);
+    stroke-width: 2;
+    stroke-linecap: round;
+    pointer-events: none;
   }
   #country-search {
     box-sizing: border-box;
     width: 100%;
-    padding: .65rem 1rem;
+    padding: .65rem 1rem .65rem 2.5rem;
     border-radius: 999px;
-    border: 1px solid var(--border);
-    background: transparent;
+    border: 1px solid var(--hint);
+    background: var(--panel-bg);
     color: var(--text);
     font: inherit;
     font-size: .9rem;
@@ -660,7 +671,7 @@
     border-top: 1px solid var(--border);
   }
   .panel-note + .panel-note { margin-top: .5rem; padding-top: 0; border-top: none; }
-  /* The hint's zoom gesture depends on the input device: a phone or
+  /* The hint's wording depends on the input device: a phone or
      tablet has no scroll wheel. */
   .zoom-touch { display: none; }
   @media (hover: none) and (pointer: coarse) {
@@ -682,8 +693,8 @@
     #search {
       top: 1rem;
       left: 1rem;
-      /* 9.5rem = both 1rem side insets, the control column (its widest
-         pill, "Lines: share", is ~6.7rem wide) and a gap. */
+      /* 9.5rem = both 1rem side insets, the controls beside it ("Flip
+         poles" is ~6.2rem wide) and a gap. */
       width: min(16rem, calc(100vw - 9.5rem));
       /* Its results dropdown has to open over the bottom sheet. */
       z-index: 2;
@@ -694,8 +705,9 @@
 
     /* Same stacking and gaps as on desktop, just a tighter inset. */
     #theme-toggle { top: 1rem; right: 1rem; }
-    #stroke-mode-toggle { top: 4.25rem; right: 1rem; }
-    #flip-toggle { top: 6.9rem; right: 1rem; }
+    #flip-toggle { top: 4.25rem; right: 1rem; }
+    /* Wider than the lane beside the search box, so it sits below both. */
+    #stroke-mode-toggle { top: 7.5rem; right: 1rem; }
 
     #readout { left: 1rem; bottom: 2.5rem; }
     #credit { left: 1rem; right: auto; bottom: 1rem; }
@@ -744,11 +756,12 @@
 <div id="globe"></div>
 
 <div id="search">
-  <!-- Placeholder wordmark until there's a real logo — see #brand's CSS. -->
-  <div id="brand" aria-hidden="true">Good Globe</div>
+  <div id="brand">Trade Globe</div>
   <!-- Free typing only filters the list below — onchange never fires from
        text alone. A country is only "picked" via selectCountry(), wired to
        the dropdown's mouse and keyboard handlers further down. -->
+  <div id="search-field">
+  <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10 10l4.5 4.5"/></svg>
   <input
     id="country-search"
     type="text"
@@ -760,16 +773,17 @@
     aria-controls="search-results"
     aria-autocomplete="list"
     aria-label="Search countries">
+  </div>
   <div id="search-results-wrap" hidden>
     <ul id="search-results" role="listbox"></ul>
   </div>
 </div>
 
 <button id="theme-toggle" type="button"></button>
-<button id="stroke-mode-toggle" type="button"></button>
 <button id="flip-toggle" type="button"></button>
+<button id="stroke-mode-toggle" type="button"></button>
 
-<div id="credit">Trade data: <a href="https://www.cepii.fr/CEPII/en/bdd_modele/bdd_modele_item.asp?id=37" target="_blank" rel="noopener">CEPII BACI</a></div>
+<div id="credit">Trade data: <a href="https://www.cepii.fr/CEPII/en/bdd_modele/bdd_modele_item.asp?id=37" target="_blank" rel="noopener">CEPII BACI</a> &middot; <a href="about.html">About the data</a></div>
 
 <!-- Populated entirely by renderPanelContent() in the script below —
      see the "Trade panel" section there for the state machine
@@ -780,6 +794,7 @@
   <div class="name" id="country">
     <span class="flag" id="country-flag" aria-hidden="true"></span><span id="country-name"></span><span class="year" id="country-year"></span>
   </div>
+  <div class="prompt"><span class="zoom-mouse">Click</span><span class="zoom-touch">Tap</span> a country to see its trade</div>
   <div class="hint">Drag to rotate &middot; <span class="zoom-mouse">scroll</span><span class="zoom-touch">pinch</span> to zoom</div>
 </div>
 
@@ -912,7 +927,10 @@
 
   const strokeModeBtn = document.getElementById('stroke-mode-toggle');
   function updateStrokeModeButton() {
-    strokeModeBtn.textContent = strokeMode === 'value' ? 'Lines: value' : 'Lines: share';
+    strokeModeBtn.textContent = `Line thickness = ${strokeMode}`;
+    strokeModeBtn.title = strokeMode === 'value'
+      ? 'Thicker means more dollars. Click to show each partner’s share instead.'
+      : 'Thicker means a bigger share of this country’s trade. Click to show dollars instead.';
     strokeModeBtn.setAttribute('aria-label', strokeMode === 'value'
       ? 'Arc thickness shows absolute trade value — click to show each partner’s share instead'
       : 'Arc thickness shows each partner’s share of trade — click to show absolute value instead');
@@ -1041,8 +1059,7 @@
   // files its sovereignty under Israel pending the status of its borders —
   // so it's allowed back in explicitly. This intentionally leans inclusive
   // for contested cases (Kosovo, Taiwan, Somaliland, Northern Cyprus,
-  // Western Sahara all pass); a methodology page will spell out the
-  // reasoning later.
+  // Western Sahara all pass); about.html spells out the reasoning.
   function isIncludedCountry(feature) {
     const p = feature.properties;
     // Antarctica: no trade data (not a trading entity BACI reports), and a
@@ -1066,6 +1083,40 @@
     // sovereign countries.
     if (p.ISO_A3 === 'HKG' || p.ISO_A3 === 'MAC') return true;
     return p.SOVEREIGNT === p.ADMIN || p.ADMIN === 'Palestine';
+  }
+
+  // Natural Earth draws borders by who controls the ground, which files
+  // Crimea under Russia. This globe shows it as part of Ukraine instead
+  // (explained in about.html). The two outlines share the points along the
+  // north of the peninsula, so Ukraine's border there is swapped for the
+  // rest of Crimea's coastline: one shape, with no line across the join.
+  function drawCrimeaInUkraine(features) {
+    const geometryOf = code => features.find(f => featureCode(f) === code)?.geometry;
+    const russia = geometryOf('RUS');
+    const ukraine = geometryOf('UKR');
+    if (russia?.type !== 'MultiPolygon' || ukraine?.type !== 'Polygon') return;
+
+    const index = russia.coordinates.findIndex(polygon => pointInRing([34.2, 45.3], polygon[0]));
+    if (index === -1) return;
+    const crimea = russia.coordinates[index][0].slice(0, -1); // drop the repeated closing point
+    const border = ukraine.coordinates[0];
+    const at = (ring, [lng, lat]) => ring.findIndex(p => p[0] === lng && p[1] === lat);
+
+    // The stretch of Ukraine's border that Crimea's outline also has.
+    const shared = border.map((p, i) => i).filter(i => at(crimea, border[i]) !== -1);
+    const first = shared[0];
+    const last = shared[shared.length - 1];
+    if (shared.length < 2 || last - first !== shared.length - 1) return;
+
+    // Walk Crimea's outline between the same two ends, the other way round.
+    const from = at(crimea, border[first]);
+    const to = at(crimea, border[last]);
+    const step = at(crimea, border[first + 1]) === (from + 1) % crimea.length ? -1 : 1;
+    const coast = [];
+    for (let i = from; i !== to; i = (i + step + crimea.length) % crimea.length) coast.push(crimea[i]);
+
+    border.splice(first, last - first, ...coast);
+    russia.coordinates.splice(index, 1);
   }
 
   // Tracks which country the mouse is currently over. null when none.
@@ -2370,9 +2421,15 @@
       </div>`;
   }
 
+  // "Brazil is", but "The Netherlands is".
+  function nameInSentence(feature) {
+    const name = feature.properties.ADMIN;
+    return /^(United |Federated |Netherlands$|Philippines$|Maldives$)|Republic|Islands$/.test(name) ? `The ${name}` : name;
+  }
+
   function partnerRowHtml(p, isExport) {
     const reciprocal = p.their_rank_of_us
-      ? `${flagForIso3(p.iso3)} ranks you #${p.their_rank_of_us} among ${isExport ? 'its suppliers' : 'its customers'}`
+      ? `${escapeHtml(nameInSentence(panelState.feature))} is its #${p.their_rank_of_us} ${isExport ? 'supplier' : 'customer'}`
       : '';
     return `
       <div class="panel-row" data-iso3="${escapeHtml(p.iso3)}">
@@ -2669,6 +2726,8 @@
         extra.features.filter(f => isIncludedCountry(f) && HIGH_RES_OVERRIDE_CODES.includes(featureCode(f)))
           .map(f => [featureCode(f), f]));
       const baseCountriesFixed = baseCountries.map(f => highResOverrides.get(featureCode(f)) || f);
+
+      drawCrimeaInUkraine(baseCountriesFixed);
 
       countries = baseCountriesFixed.concat(smallCountries);
 

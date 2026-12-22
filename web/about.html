@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>About the data – Trade Globe</title>
+<meta name="description" content="Where Trade Globe's figures come from, what they leave out, and which places are included.">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="theme-color" content="#0B1417">
+
+<!-- Same theme choice as the app (index.html), which owns the toggle. -->
+<script>
+  // Tints the phone browser's own bar to match the page. The two values
+  // repeat --bg from the stylesheet below, which hasn't loaded yet the
+  // first time this runs.
+  function updateThemeColorMeta(theme) {
+    document.querySelector('meta[name="theme-color"]')
+      .setAttribute('content', theme === 'dark' ? '#0B1417' : '#F4EEE1');
+  }
+
+  // Decide light/dark before anything paints, so there's no flash of the
+  // wrong theme. A saved choice wins, then the OS preference, then dark.
+  (function () {
+    let saved = null;
+    try { saved = localStorage.getItem('trade-globe-theme'); } catch (e) {}
+
+    let theme;
+    if (saved === 'light' || saved === 'dark') {
+      theme = saved;
+    } else if (window.matchMedia) {
+      theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    } else {
+      theme = 'dark';
+    }
+
+    document.documentElement.setAttribute('data-theme', theme);
+    updateThemeColorMeta(theme);
+  })();
+</script>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&display=swap" rel="stylesheet">
+
+<style>
+  /* The few colours this page needs, copied from index.html. */
+  :root[data-theme="dark"] { --bg: #0B1417; --text: #E6EDEB; --hint: #8399A0; --border: rgba(120, 150, 155, 0.45); --border-hover: #7FE3D8; --export-color: #57B8AF; }
+  :root[data-theme="light"] { --bg: #F4EEE1; --text: #241F16; --hint: #6B6252; --border: rgba(118, 104, 82, 0.4); --border-hover: #0B5D57; --export-color: #0B5D57; }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Sora", "Helvetica Neue", Arial, sans-serif;
+    line-height: 1.65;
+  }
+  main { max-width: 40rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+  a { color: var(--export-color); }
+  a:focus-visible { outline: 2px solid var(--border-hover); outline-offset: 2px; }
+  h1 { margin: 2rem 0 1rem; font-size: 2.25rem; line-height: 1.15; letter-spacing: -.03em; }
+  h2 { margin: 3rem 0 .75rem; font-size: 1.4rem; line-height: 1.25; letter-spacing: -.02em; }
+  h3 { margin: 1.75rem 0 .35rem; font-size: 1rem; }
+  p { margin: 0 0 1rem; }
+  ul { margin: 0 0 1rem; padding-left: 1.2rem; }
+  li { margin-bottom: .5rem; }
+  .sources { margin-top: 3rem; padding-top: 1.25rem; border-top: 1px solid var(--border); font-size: .85rem; color: var(--hint); }
+</style>
+</head>
+<body>
+<main>
+  <a href="index.html">&larr; Back to the globe</a>
+
+  <h1>About the data</h1>
+  <p>Trade Globe shows trade in goods between countries from 1995 to 2024. The figures come from BACI, a database by the French research center CEPII, built from what countries report to the United Nations. Two countries often report different values for the same trade; BACI reconciles them into one figure, with shipping and insurance costs removed.</p>
+
+  <h3>What&rsquo;s not included</h3>
+  <ul>
+    <li><strong>Services</strong>, such as tourism, software and banking.</li>
+    <li><strong>Inflation.</strong> Figures are in the dollars of each year, so growth over time looks larger than it really was.</li>
+    <li><strong>Some re-exports.</strong> CEPII&rsquo;s method leaves out goods that only pass through Hong Kong or the United States. Hong Kong&rsquo;s exports here are $144 billion in 2024; its own statistics show about $580 billion.</li>
+  </ul>
+
+  <h3>2024 is provisional</h3>
+  <p>CEPII collects the data in January, before every country has finished reporting, so the latest year may change noticeably in the next release.</p>
+
+  <h3>What &ldquo;distinctively exports&rdquo; means</h3>
+  <p>This compares a product&rsquo;s share of a country&rsquo;s exports with its share of world exports. Soybeans take up about 35 times more of Brazil&rsquo;s exports than of the world&rsquo;s, so they score 35&times;. Products worth under $5 million, or under 0.1% of the country&rsquo;s total, are left out. Imports work the same way.</p>
+
+  <h2>Which places are included</h2>
+  <p>The globe shows 202 places: the sovereign states in Natural Earth, a public map dataset, plus Palestine, Hong Kong and Macao. Including or leaving out a place isn&rsquo;t meant as a ruling on its legal status.</p>
+  <p>Natural Earth draws borders by who controls the territory, not by who has the legal claim. That is why it includes Kosovo, Taiwan, Northern Cyprus, Somaliland and Western Sahara, and why some borders here, such as around the Golan Heights, differ from those most governments recognize. There is one deliberate change: Crimea is drawn as part of Ukraine, as most governments recognize it.</p>
+  <ul>
+    <li><strong>Palestine</strong> is included because it has its own trade data, from 2000, and because most UN member states recognize it.</li>
+    <li><strong>Hong Kong and Macao</strong> are part of China, but are separate customs territories that report their own trade.</li>
+    <li><strong>Taiwan</strong> isn&rsquo;t listed by name in UN trade data. Its figures come from the category &ldquo;Other Asia, not elsewhere specified&rdquo;, which CEPII calls a good proxy for Taiwan.</li>
+    <li><strong>Other territories</strong>, such as Greenland and Bermuda, aren&rsquo;t on the globe, but can appear in partner lists.</li>
+  </ul>
+
+  <h3>No data of their own</h3>
+  <p>Kosovo, Liechtenstein, Monaco, Northern Cyprus, Somaliland, Vatican City and Western Sahara. UN statistics generally count Monaco with France, and Liechtenstein with Switzerland.</p>
+
+  <h3>Shorter histories</h3>
+  <p>Some places start after 1995 because they were previously reported as part of a larger unit:</p>
+  <ul>
+    <li><strong>1999:</strong> Luxembourg, previously with Belgium</li>
+    <li><strong>2000:</strong> South Africa, Botswana, Lesotho, Namibia and Eswatini, previously one customs union</li>
+    <li><strong>2006:</strong> Serbia and Montenegro, previously one country</li>
+    <li><strong>2012:</strong> South Sudan, previously part of Sudan</li>
+  </ul>
+
+  <p class="sources">Sources: <a href="https://www.cepii.fr/CEPII/en/bdd_modele/bdd_modele_item.asp?id=37">CEPII BACI</a>, <a href="https://www.cepii.fr/DATA_DOWNLOAD/baci/doc/FAQ_BACI.html">BACI FAQ</a>, <a href="https://www.cepii.fr/PDF_PUB/wp/2010/wp2010-23.pdf">Gaulier and Zignago (2010), BACI methodology</a>, <a href="https://www.naturalearthdata.com/">Natural Earth</a>, <a href="https://www.yearbook.gov.hk/2024/en/pdf/E04.pdf">Hong Kong Yearbook 2024</a>, <a href="https://comtradewiki.azurewebsites.net/?p=279">UN Comtrade country coverage</a>.</p>
+</main>
+</body>
+</html>
