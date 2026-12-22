@@ -65,6 +65,7 @@
     --text: #E6EDEB;
     --hint: #8399A0;
     --atmosphere: #57B8AF;
+    --star: #E2F0EE;
     /* Trade panel: a glass card floating over the globe, plus the
        export/import colour pair used for both its bars and the globe's
        arcs — kept as one pair so a viewer can tell the two directions
@@ -90,6 +91,7 @@
     --text: #241F16;
     --hint: #6B6252;
     --atmosphere: #8FB8B4;
+    --star: #FFFFFF;
     --panel-bg: rgba(250, 247, 238, 0.92);
     --bar-track: rgba(36, 31, 22, 0.08);
     --export-color: #0B5D57;
@@ -671,8 +673,8 @@
     #search {
       top: 1rem;
       left: 1rem;
-      /* 9.5rem = both 1rem side insets, the controls beside it ("Flip
-         poles" is ~6.2rem wide) and a gap. */
+      /* 9.5rem = both 1rem side insets, the controls beside it ("South
+         on top" is the widest) and a gap. */
       width: min(16rem, calc(100vw - 9.5rem));
       /* Its results dropdown has to open over the bottom sheet. */
       z-index: 2;
@@ -814,6 +816,7 @@
     border: '--border',
     borderHover: '--border-hover',
     atmosphere: '--atmosphere',
+    star: '--star',
     exportColor: '--export-color',
     importColor: '--import-color',
     // Only used by the page chrome, not the globe, but listed here so the
@@ -926,87 +929,93 @@
   });
 
   // ---------------------------------------------------------------
-  // Globe orientation flip. Rotates the Three.js scene globe.gl manages
-  // internally — polygons, arcs, atmosphere, everything three-globe draws
-  // — 180° around its own Z axis, i.e. the axis pointing straight out of
-  // the screen at the default camera position. That's a roll of the
-  // scene, not a re-aim of the camera: the camera itself is never added
-  // to that scene (three.js renders a scene/camera pair, the camera
-  // doesn't have to live inside the graph it's rendering), so OrbitControls
-  // keeps orbiting exactly as before — dragging/auto-rotate/click-to-select
-  // are all untouched, the sphere just comes out the other way up, poles
-  // swapped, like turning a desk globe over in your hands rather than
-  // walking around it.
-  //
-  // globe.gl's returned instance (what `globe` is here) is its own
-  // Kapsule-composed manager object, not itself a Three.js Object3D — it
-  // only *proxies* named accessor methods down to the internal pieces it
-  // manages, so `globe.rotation` doesn't exist (a first pass tried that
-  // and silently did nothing: setting `.z` on `undefined` threw, but only
-  // after `flipped` and the button label had already updated, so the
-  // toggle looked "stuck" rather than erroring visibly). `.scene()` *is*
-  // one of those proxied methods — it returns the actual THREE.Scene
-  // instance, the thing to rotate. A saved choice wins, default not
-  // flipped.
+  // South on top. Rolls the camera half a turn around the line it's looking
+  // along, so whatever is in the middle of the screen stays there and just
+  // turns upside down. (Rotating the globe itself was tried first: that
+  // swings the country you were looking at round to the far side.) A saved
+  // choice wins, default north on top.
   // ---------------------------------------------------------------
   let flipped = false;
   try {
     flipped = localStorage.getItem('trade-globe-flipped') === '1';
   } catch (e) {}
 
-  // The actual target angle for globe.scene().rotation.z — deliberately
-  // tracked separately from `flipped`. Toggling back and forth between
-  // z=0 and z=Math.PI would spin forward for one click and backward for
-  // the next, which reads as the globe winding up then unwinding rather
-  // than actually turning over. Instead this only ever *adds* π, so the
-  // raw value climbs 0, π, 2π, 3π, ... — every click spins the same way,
-  // like continuing to turn something over in your hands. Visually
-  // identical to the 0/π version at rest (rotation is mod-2π), just
-  // different in motion.
-  let flipAngle = flipped ? Math.PI : 0;
+  // How far the view is rolled right now, and where it's heading. The target
+  // only ever climbs by half a turn, so every click turns the same way
+  // instead of winding up and unwinding.
+  let rollTarget = flipped ? Math.PI : 0;
+  let roll = rollTarget;
 
   let flipRAF = null;
   const FLIP_MS = 900;
-  // Matches crossfadeThemeColors' plain-RAF-loop approach elsewhere in
-  // this file, just easing a single number instead of ten colours.
+  const AUTO_ROTATE_SPEED = 0.35;
   function easeInOutQuad(t) { return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2; }
 
+  // Points the camera's "up" at the current roll. Worked out from where the
+  // camera is at that moment, so it can fly or drift during the turn.
+  function paintRoll() {
+    const camera = globe.camera();
+    const light = globe.lights().find(l => l.isDirectionalLight);
+    const cos = Math.cos(roll);
+    if (roll === rollTarget) {
+      camera.up.set(0, Math.sign(cos), 0);
+      light.position.copy(camera.up);
+      return;
+    }
+    const sin = Math.sin(roll);
+    const { x, y, z } = camera.position.clone().normalize();
+    const h = Math.hypot(x, z) || 1;
+    // North as it appears on screen, turned towards the side.
+    camera.up.set(-x * y / h * cos - z / h * sin, h * cos, -z * y / h * cos + x / h * sin);
+    // The light shines from above whichever pole is on top, so the south
+    // isn't left in the shade when it's up there.
+    light.position.set(-z / h * sin, cos, x / h * sin);
+  }
+
   function setGlobeFlipped(animate) {
-    // The globe may not exist yet (still loading country shapes) — once it
-    // does, applyGlobeColors()'s init call below applies whatever
-    // `flipAngle` ended up as by then, same pattern as setTheme() above.
+    // The globe may not exist yet (still loading country shapes) — it calls
+    // this itself once it does.
     if (!globe) return;
+
+    // OrbitControls works out which way "up" is only once, when it's made.
+    // Telling it again keeps the globe following the pointer when dragged.
+    // Private fields, but the library version is pinned.
+    const controls = globe.controls();
+    const up = globe.camera().up.clone().set(0, flipped ? -1 : 1, 0);
+    controls._quat.setFromUnitVectors(up, up.clone().set(0, 1, 0));
+    controls._quatInverse.copy(controls._quat).invert();
+    // Same direction of spin over the ground: seen upside down, that's the
+    // opposite direction on screen.
+    controls.autoRotateSpeed = flipped ? -AUTO_ROTATE_SPEED : AUTO_ROTATE_SPEED;
+
     if (flipRAF) cancelAnimationFrame(flipRAF);
-    const sceneRotation = globe.scene().rotation;
-    if (!animate) { sceneRotation.z = flipAngle; return; }
-    const from = sceneRotation.z;
-    const to = flipAngle;
+    flipRAF = null;
+    if (!animate) { roll = rollTarget; paintRoll(); return; }
+    controls._sphericalDelta.theta *= -1; // whatever drift is left over
+    controls._sphericalDelta.phi *= -1;
+    const from = roll;
     const start = performance.now();
     (function step(now) {
-      const t = Math.min(1, (now - start) / FLIP_MS);
-      sceneRotation.z = from + (to - from) * easeInOutQuad(t);
-      if (t < 1) flipRAF = requestAnimationFrame(step);
-      else flipRAF = null;
+      const t = Math.min(1, Math.max(0, (now - start) / FLIP_MS));
+      roll = t < 1 ? from + (rollTarget - from) * easeInOutQuad(t) : rollTarget;
+      paintRoll();
+      flipRAF = t < 1 ? requestAnimationFrame(step) : null;
     })(start);
   }
 
-  // Static label, deliberately — there's no "right side up" on a globe to
-  // toggle back to, just two equally-valid orientations, so the button
-  // names the action rather than claiming a state. (The aria-label still
-  // varies, since a screen-reader user can't just look at the globe to
-  // tell which orientation is current.)
+  // Names what a click does. Neither way up is the "right" one, so it never
+  // says anything like "flip back".
   const flipBtn = document.getElementById('flip-toggle');
   function updateFlipButton() {
-    flipBtn.textContent = 'Flip poles';
-    flipBtn.setAttribute('aria-label', flipped
-      ? 'Poles are flipped — click to flip back'
-      : 'Flip the globe’s poles');
+    const pole = flipped ? 'North' : 'South';
+    flipBtn.textContent = `${pole} on top`;
+    flipBtn.setAttribute('aria-label', `Put ${pole.toLowerCase()} on top`);
   }
   updateFlipButton();
 
   flipBtn.addEventListener('click', () => {
     flipped = !flipped;
-    flipAngle += Math.PI;
+    rollTarget += Math.PI;
     try { localStorage.setItem('trade-globe-flipped', flipped ? '1' : '0'); } catch (e) {}
     updateFlipButton();
     setGlobeFlipped(true);
@@ -1487,6 +1496,13 @@
         setMaterial(obj.children[1].material, feature === active ? liveColors.borderHover : liveColors.border);
       } else if (obj.__globeObjType === 'atmosphere') {
         setColor(obj.material.uniforms.color.value, liveColors.atmosphere);
+      } else if (obj.__globeObjType === 'particles') {
+        setColor(obj.material.color, liveColors.star);
+        // White barely shows on the light theme's cream, so stars there are
+        // about twice as big and solid (over 1, faint ones get fuller).
+        const strength = 1 + liveColors.bg.r / 255;
+        obj.material.size = strength;
+        obj.material.opacity = strength;
       } else if (obj.__globeObjType === 'arc') {
         // An arc's colour is stored per vertex, as plain 0-1 sRGB values.
         const attribute = obj.children[0]?.geometry.getAttribute('color');
@@ -1496,6 +1512,81 @@
         attribute.needsUpdate = true;
       }
     });
+  }
+
+  // ---- Stars. Points far behind the globe that never move on screen: the
+  // globe turns in front of them. (Left fixed in space, the whole sky swept
+  // past whenever the camera circled the globe, which made people dizzy.)
+  // All of them are one draw call, and the twinkling happens on the graphics
+  // card.
+  const STAR_COUNT = 2600;      // over the whole sky; roughly a tenth is in view
+  const STAR_ALTITUDE = 400;    // globe radii: beyond the furthest zoom-out (100)
+
+  function addStars() {
+    // Evenly spread over a sphere (plain random latitudes bunch at the poles).
+    const stars = Array.from({ length: STAR_COUNT }, () => ({
+      lat: Math.asin(2 * Math.random() - 1) * 180 / Math.PI,
+      lng: Math.random() * 360 - 180,
+    }));
+    globe.particlesData([stars])
+      .particleLat('lat').particleLng('lng').particleAltitude(STAR_ALTITUDE)
+      .particlesSizeAttenuation(false)
+      .particlesSize(1);
+    styleStars(stars);
+  }
+
+  // Gives each star its own size and rhythm, by adding a few lines to the
+  // shader three.js uses for points. Same retry as for Antarctica's mesh: it
+  // may not exist until globe.gl's next tick.
+  function styleStars(stars, framesLeft = 30) {
+    const points = stars.__threeObjParticles;
+    if (!points) {
+      if (framesLeft > 0) requestAnimationFrame(() => styleStars(stars, framesLeft - 1));
+      return;
+    }
+    points.raycast = () => {}; // never under the pointer
+
+    // x: diameter in pixels, mostly small. y: brightness. z: where in its
+    // twinkle a star starts. w: how fast it twinkles.
+    const look = new Float32Array(stars.length * 4);
+    for (let i = 0; i < look.length; i += 4) {
+      const big = Math.random() ** 6;
+      look[i] = 1.7 + big * 2;
+      look[i + 1] = .4 + Math.random() * .35 + big * .25;
+      look[i + 2] = Math.random() * 100;
+      look[i + 3] = .5 + Math.random() * .9;
+    }
+    const BufferAttribute = points.geometry.getAttribute('position').constructor;
+    points.geometry.setAttribute('look', new BufferAttribute(look, 4));
+
+    const time = { value: 0 };
+    points.onBeforeRender = (renderer, scene, camera) => {
+      points.matrixWorld.copy(camera.matrixWorld); // go wherever the camera goes
+      if (!reducedMotion.matches) time.value = performance.now() / 1000;
+    };
+    const { material } = points;
+    material.transparent = true;
+    material.depthWrite = false;
+    material.onBeforeCompile = shader => {
+      shader.uniforms.time = time;
+      shader.vertexShader = shader.vertexShader
+        .replace('void main() {', `
+          attribute vec4 look;
+          uniform float time;
+          varying float brightness;
+          void main() {
+            // Two waves out of step, so the twinkle never looks like a pulse.
+            float t = time * look.w + look.z;
+            brightness = look.y * (.6 + .4 * sin(t) * sin(t * 1.7 + look.z));`)
+        .replace('gl_PointSize = size;', 'gl_PointSize = size * look.x;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('void main() {', 'varying float brightness;\nvoid main() {')
+        .replace('#include <opaque_fragment>', `
+          diffuseColor.a *= brightness * smoothstep(.5, .2, length(gl_PointCoord - .5));
+          #include <opaque_fragment>`);
+    };
+    material.needsUpdate = true;
+    paintGlobeDirect();
   }
 
   // Fades the whole page from the colours showing now to the theme just set
@@ -1854,17 +1945,7 @@
     pointerAtFlight = lastPointer ? { ...lastPointer } : null;
 
     globe.controls().autoRotate = false;
-    // pointOfView() places the camera using three-globe's own internal
-    // lat/lng-to-XYZ math, which knows nothing about the extra 180° Z
-    // rotation the flip toggle applies to globe.scene() — so flying to a
-    // country's real lat/lng while flipped lands the camera on whichever
-    // *other* point used to sit there before the flip. Negating both lat
-    // and lng exactly cancels a 180° Z rotation in that formula (worked
-    // out from three-globe's Polar2Cartesian: rotating (x,y,z) to
-    // (-x,-y,z) is equivalent to lat→-lat, lng→-lng), so this still lands
-    // on the right country however the globe is currently oriented.
-    const target = flipped ? { lat: -centerLat, lng: -centerLng } : { lat: centerLat, lng: centerLng };
-    globe.pointOfView({ ...target, altitude }, 1200);
+    globe.pointOfView({ lat: centerLat, lng: centerLng, altitude }, 1200);
   }
 
   function selectCountry(feature) {
@@ -2899,6 +2980,8 @@
       };
       drawLandInOnePass();
 
+      addStars();
+
       // Colours (background, atmosphere, ocean material, land/border) all
       // come from the current theme's CSS custom properties.
       applyGlobeColors();
@@ -2914,7 +2997,6 @@
 
       // Slow drift, so the globe feels alive before anyone touches it.
       globe.controls().autoRotate = true;
-      globe.controls().autoRotateSpeed = 0.35;
 
       // Stop drifting once the user takes hold of it.
       globe.controls().addEventListener('start', () => {
